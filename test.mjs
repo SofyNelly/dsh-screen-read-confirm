@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, looksDestructive, makeNotifier, operationOf, parseScreenText, screenReadAsk, sourceLabel, sourceOf, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
+import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, looksDestructive, makeNotifier, operationOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
 
 const allow = async () => ({ kind: 'allow' })
 const agent = (id) => ({ id })
@@ -546,4 +546,41 @@ test('sourceLabel 给各读屏来源可读名称', () => {
   assert.equal(sourceLabel('video_index:live_capture'), '屏幕采集（video_index）')
   assert.equal(sourceLabel('video_index:capture_start'), '截屏采集（video_index）')
   assert.equal(sourceLabel('other'), 'other')
+})
+
+test('通知里优先显示会话标题，没有标题或服务不可用时退回会话编号', async () => {
+  const session = { id: 'sess-9' }
+  const get = (name) => {
+    if (name === 'sessionTitle') return { get: (s) => (s === session ? { title: 'DSH读屏提权门禁与自动允许通知改造' } : undefined) }
+    if (name === 'sessions') return { get: (id) => (id === 'sess-9' ? session : undefined) }
+    return undefined
+  }
+  assert.equal(sessionLabelOf({ get }, 'sess-9'), '会话「DSH读屏提权门禁与自动允许通知改造」')
+  assert.equal(sessionLabelOf({ get }, 'other'), '会话 other')
+  assert.equal(sessionLabelOf({ get }, 'sess-9', { id: 'a1', session }), '会话「DSH读屏提权门禁与自动允许通知改造」')
+  assert.equal(sessionLabelOf({}, 'sess-9'), '会话 sess-9')
+  assert.equal(sessionLabelOf({ get: () => { throw new Error('boom') } }, 'sess-9'), '会话 sess-9')
+
+  const calls = []
+  const ctx = {
+    get,
+    tools: {
+      execute: async (input) => {
+        calls.push(input)
+        return { results: [], additionalContexts: [], concluded: true }
+      },
+    },
+  }
+  makeNotifier(ctx, { log: () => {} })({ sessionId: 'sess-9', source: 'phone', timeoutMs: IDLE_TIMEOUT_MS, agent: agent('a1') })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  const args = JSON.parse(calls[0].calls[0].arguments)
+  assert.match(args.text, /会话「DSH读屏提权门禁与自动允许通知改造」/)
+  assert.doesNotMatch(args.text, /sess-9/)
+
+  // 模拟用户操作同样用会话标题
+  makeNotifier(ctx, { log: () => {} })({ sessionId: 'sess-9', source: 'phone', timeoutMs: IDLE_TIMEOUT_MS, agent: agent('a1'), kind: 'simulate', label: '滚动' })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  const simulateArgs = JSON.parse(calls[1].calls[0].arguments)
+  assert.equal(simulateArgs.title, 'DSH 正在模拟用户操作')
+  assert.match(simulateArgs.text, /^滚动 · 会话「DSH读屏提权门禁与自动允许通知改造」/)
 })

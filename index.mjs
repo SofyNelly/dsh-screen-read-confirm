@@ -423,6 +423,19 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
 
 let notifySeq = 0
 
+/** 解析会话展示名：优先会话标题，取不到时退回会话编号。 */
+export function sessionLabelOf(ctx, sessionId, agent) {
+  try {
+    const titles = ctx?.get?.('sessionTitle')
+    const sessions = ctx?.get?.('sessions')
+    const session = agent?.session ?? sessions?.get?.(sessionId)
+    const title = session ? stringOf(titles?.get?.(session)?.title) : undefined
+    return title ? `会话「${title}」` : `会话 ${sessionId}`
+  } catch {
+    return `会话 ${sessionId}`
+  }
+}
+
 /** 构造通知回调：通过 ctx.tools 调 mcp__phone__notify，失败静默忽略但写入诊断日志。 */
 export function makeNotifier(ctx, { log = defaultLog } = {}) {
   const inflight = new Set()
@@ -435,11 +448,12 @@ export function makeNotifier(ctx, { log = defaultLog } = {}) {
       }
       const minutes = Math.max(1, Math.round(timeoutMs / 60000))
       const title = kind === 'simulate' ? 'DSH 正在模拟用户操作' : kind === 'destructive' ? 'DSH 正在执行敏感操作' : 'DSH 正在读取屏幕'
+      const who = sessionLabelOf(ctx, sessionId, agent)
       const text = kind === 'simulate'
-        ? `${label || '模拟操作'} · 会话 ${sessionId} · 已开启 ${minutes} 分钟读屏窗口`
+        ? `${label || '模拟操作'} · ${who} · 已开启 ${minutes} 分钟读屏窗口`
         : kind === 'destructive'
-        ? `${label || '敏感操作'} · 会话 ${sessionId} · 已开启 ${minutes} 分钟读屏窗口`
-        : `${sourceLabel(source)} · 会话 ${sessionId} · 已开启 ${minutes} 分钟读屏窗口`
+        ? `${label || '敏感操作'} · ${who} · 已开启 ${minutes} 分钟读屏窗口`
+        : `${sourceLabel(source)} · ${who} · 已开启 ${minutes} 分钟读屏窗口`
       const call = {
         type: 'tool-call',
         id: `screen-read-notify-${Date.now()}-${++notifySeq}`,
@@ -493,4 +507,3 @@ export function apply(ctx, config = {}) {
   ctx.on('tools/result', (exec, result) => gate.onResult(exec, result))
   ctx.on('dispose', () => notify.dispose())
 }
-
