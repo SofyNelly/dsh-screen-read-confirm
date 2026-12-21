@@ -1,0 +1,54 @@
+{
+  "name": "dsh-screen-read-confirm",
+  "version": "0.1.0",
+  "private": false,
+  "license": "MIT",
+  "type": "module",
+  "description": "DSH 读屏门禁：DSH 发起手机读屏前弹出授权确认卡；读屏窗口内放行纯读屏与普通操作，打开应用与删除/清空类操作每次确认。",
+  "keywords": [
+    "dsh",
+    "dsh-go",
+    "deepseek-harness",
+    "cordis",
+    "plugin",
+    "phone-control",
+    "privacy",
+    "approval",
+    "human-in-the-loop"
+  ],
+  "author": "SofyNelly",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SofyNelly/dsh-screen-read-confirm.git"
+  },
+  "homepage": "https://github.com/SofyNelly/dsh-screen-read-confirm#readme",
+  "bugs": {
+    "url": "https://github.com/SofyNelly/dsh-screen-read-confirm/issues"
+  },
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.mjs",
+    "cordis.patch.yml",
+    "README.md",
+    "docs",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22.0.0",
+    "dsh": ">=0.3.0-rc.2 <0.4.0-0"
+  },
+  "scripts": {
+    "test": "node --test test.mjs",
+    "pack:check": "npm pack --dry-run"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

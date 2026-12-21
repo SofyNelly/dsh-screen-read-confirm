@@ -1,0 +1,496 @@
+/**
+ * dsh-screen-read-confirm
+ * DSH 发起读屏前弹出授权确认卡（「允许一次 / 拒绝」）。
+ *
+ * 规则：
+ * - 读屏前必须确认：会话内还没有"读屏窗口"时，任何读屏工具调用先返回 { kind: 'ask' }。
+ * - 读屏窗口（同一来源、空闲 15 分钟内有效）内按操作类型区别处理：
+ *   - 纯读屏 → 直接放行，不提醒；
+ *   - 模拟用户操作（点按、滑动、滚动、输入、按键）→ 直接放行，成功后通知栏提醒；
+ *   - 打开应用/链接 → 仍需授权确认，每次弹卡；
+ *   - 删除/清空类破坏性操作（关键词、删除键、屏幕快照里的敏感/删除元素、
+ *     以及删除操作后确认对话框里的「确定」）→ 仍需授权确认，每次弹卡。
+ * - 空闲 15 分钟（滑动过期）后窗口失效，下一次读屏重新弹卡；切换读屏来源重新弹卡。
+ * - 读屏成功开窗或窗口内模拟用户操作时，通过手机通知栏提醒。
+ */
+
+import { appendFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+export const name = 'dsh-screen-read-confirm'
+
+/** 通知需要调用 ctx.tools.execute；不声明 inject 时访问 ctx.tools 会直接失败。 */
+export const inject = ['tools']
+
+/** 读屏窗口的空闲超时：15 分钟。 */
+export const IDLE_TIMEOUT_MS = 15 * 60 * 1000
+
+/** 通知工具（手机操控 MCP 的 notify），由 App 弹到通知栏。 */
+export const NOTIFY_TOOL = 'mcp__phone__notify'
+
+/** 发通知的等待上限；通知只是提醒，失败不能影响读屏。 */
+export const NOTIFY_TIMEOUT_MS = 5000
+
+/** 通知调用的诊断日志：每次尝试发通知都记一行，便于排查通知没出现的原因。默认写到 $DSH_HOME（或 ~/.dsh）下，可用 DSH_SCREEN_READ_CONFIRM_LOG 覆盖。 */
+export const NOTIFY_LOG = process.env.DSH_SCREEN_READ_CONFIRM_LOG || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'screen-read-confirm.log')
+
+function defaultLog(line) {
+  try {
+    appendFileSync(NOTIFY_LOG, `${new Date().toISOString()} ${line}\n`)
+  } catch {
+    // 日志失败不影响读屏
+  }
+}
+
+/** 手机操控里会读屏或返回新屏幕的工具（mcp__phone__<工具名>）。 */
+export const SCREEN_READING_TOOLS = new Set([
+  'screen',   // 读当前屏幕
+  'collect',  // 自动滚动列表并收集屏幕条目（工具标记为只读）
+  'run',      // 计划步骤里的 read / 截图 / 模拟操作
+  'tap',      // 点按后返回新屏幕
+  'tap_xy',   // 坐标手势后返回屏幕
+  'scroll',   // 滚动后返回新屏幕
+  'type',     // 输入后回读屏幕
+  'key',      // 按键后返回新屏幕
+  'open',     // 打开应用/链接并读取屏幕
+])
+
+/** sense_now 里会返回画面或开始采集的 action（action 省略时默认 watch）。 */
+const SENSE_NOW_READING_ACTIONS = new Set(['watch', 'peek', 'start'])
+
+/** video_index 里会采集屏幕画面的 action。 */
+const VIDEO_INDEX_READING_ACTIONS = new Set(['live_capture', 'capture_start'])
+
+/** run 步骤里属于「模拟用户操作」的 do 类型。 */
+const SIMULATE_STEPS = new Set(['tap', 'type', 'scroll', 'key'])
+
+const STEP_LABELS = { tap: '点按', type: '文字输入', scroll: '滚动', key: '按键' }
+
+/** 删除/清空类操作的关键词（中英文界面）。命中即升级为 destructive，窗口内也要确认。 */
+export const DESTRUCTIVE_TEXT = /删除|删掉|删去|清空|清除|清理全部|移除|卸载|卸装|重置|格式化|恢复出厂|抹除|抹掉|抹去|销毁|丢弃|剪切|剪下|放弃修改|放弃更改|覆盖原|移入回收站|注销|退出登录|退出账号|退登|\b(?:delete|remove|clear|erase|uninstall|reset|format|wipe|logoff|logout|discard|purge|trash|recycle|overwrite|destroy|cut)\b/i
+
+/** 表示取消/关闭的按钮文字；删除确认对话框里点它不算破坏性操作。 */
+const CANCEL_TEXT = /取消|关闭|返回|放弃|不保存|取消操作|(?:^|[^a-z])(?:no|cancel|close|dismiss)(?:[^a-z]|$)/i
+
+/** 删除类按键名（key 工具参数）。 */
+export const DESTRUCTIVE_KEY = /backspace|delete|forward_del|forwarddel|keycode_del|^del$|^clear$|^erase$|^rubout$|^keycode_67$|删除/i
+
+const PHONE_PREFIX = 'mcp__phone__'
+
+function actionOf(args) {
+  const action = args?.action
+  return typeof action === 'string' ? action.toLowerCase() : undefined
+}
+
+function stringOf(value) {
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+/** 收集一个参数值里所有的字符串（对象/数组递归展开）。 */
+function collectStrings(value, out = []) {
+  if (typeof value === 'string') {
+    if (value.length > 0) out.push(value)
+    return out
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectStrings(item, out)
+    return out
+  }
+  if (value && typeof value === 'object') {
+    for (const item of Object.values(value)) collectStrings(item, out)
+  }
+  return out
+}
+
+/** 参数里是否带有删除/清空类关键词（按钮文字、描述、输入文本等）。 */
+export function looksDestructive(...values) {
+  return values.some((value) => collectStrings(value).some((text) => DESTRUCTIVE_TEXT.test(text)))
+}
+
+/** 按键是否属于删除类按键。 */
+export function isDestructiveKey(key) {
+  if (typeof key !== 'string') return false
+  return DESTRUCTIVE_KEY.test(key.trim())
+}
+
+/** 从工具结果里取出文本内容（result.content 可能是字符串或文本块数组）。 */
+function resultText(result) {
+  const content = result?.content
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.map((block) => (typeof block === 'string' ? block : typeof block?.text === 'string' ? block.text : '')).join('\n')
+}
+
+/**
+ * 解析手机工具返回的「屏幕 sNN·...」文本：屏幕编号、[编号] 元素文字与 ⚠ 敏感标记。
+ * 遇到截图后的「本机文字区域」就停止，避免把 OCR 副本当成元素。
+ */
+export function parseScreenText(text) {
+  if (typeof text !== 'string') return null
+  const elements = new Map()
+  let screenId = null
+  let reading = false
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trimEnd()
+    const screenMatch = /^屏幕\s+([sb]\d+)·/.exec(line.trim())
+    if (screenMatch) {
+      screenId = screenMatch[1]
+      reading = true
+      continue
+    }
+    if (!reading) continue
+    if (/^本机文字区域/.test(line.trim())) break
+    const match = /^\s*\+?\s*(⚠\uFE0F?)?\s*\[(\d+)\]\s*(.*)$/.exec(line)
+    if (!match) continue
+    const label = match[3].replace(/(?:\s+@\d+,\d+)+$/, '').trim()
+    elements.set(Number(match[2]), { label, warn: Boolean(match[1]) })
+  }
+  if (screenId === null) return null
+  return { id: screenId, elements }
+}
+
+/** 屏幕上是否同时出现「取消」和「确定/确认」类按钮（删除确认对话框的特征）。 */
+export function hasConfirmDialog(parsed) {
+  if (!parsed || !(parsed.elements instanceof Map)) return false
+  const text = [...parsed.elements.values()].map((element) => element.label).join('\n')
+  const hasCancel = /取消|cancel/i.test(text)
+  const hasConfirm = /确定|确认|继续|是$|^是\b|^好\b|移动|删除|清空|允许|同意|\b(?:ok|yes|confirm)\b/i.test(text)
+  return hasCancel && hasConfirm
+}
+
+/** 根据屏幕快照把 [id] 还原成元素（文字 + ⚠ 标记）。 */
+function elementFromState(state, id, screen) {
+  if (!Number.isInteger(id) || !state || !(state.screens instanceof Map)) return undefined
+  if (typeof screen === 'string' && screen) {
+    const elements = state.screens.get(screen)
+    return elements ? elements.get(id) : undefined
+  }
+  if (state.lastScreenId) {
+    const elements = state.screens.get(state.lastScreenId)
+    if (elements) return elements.get(id)
+  }
+  return undefined
+}
+
+function looksCancel(...values) {
+  return collectStrings(values).some((text) => CANCEL_TEXT.test(text))
+}
+
+function runStepElement(step, state) {
+  const on = step?.on
+  if (on && typeof on === 'object' && Number.isInteger(on.id)) return elementFromState(state, on.id, on.screen)
+  if (Number.isInteger(step?.id)) return elementFromState(state, step.id, step.screen)
+  return undefined
+}
+
+/**
+ * 返回这次调用的"读屏来源"标识；不是读屏调用则返回 null。
+ * senseState.senseNowSource 记住 sense_now 先前生效的 source（它只在首次调用时生效）。
+ */
+export function sourceOf(toolName, args = {}, senseState = {}) {
+  if (typeof toolName !== 'string') return null
+  if (toolName.startsWith(PHONE_PREFIX)) {
+    return SCREEN_READING_TOOLS.has(toolName.slice(PHONE_PREFIX.length)) ? 'phone' : null
+  }
+  if (toolName === 'sense_now') {
+    if (!SENSE_NOW_READING_ACTIONS.has(actionOf(args) ?? 'watch')) return null
+    const source = stringOf(args?.source)?.toLowerCase() ?? senseState.senseNowSource ?? 'screen'
+    return `sense_now:${source}`
+  }
+  if (toolName === 'video_index') {
+    const action = actionOf(args)
+    return VIDEO_INDEX_READING_ACTIONS.has(action) ? `video_index:${action}` : null
+  }
+  return null
+}
+
+/** 是否是会读取屏幕的工具调用（不看窗口状态）。 */
+export function isScreenReadingTool(toolName, args = {}) {
+  return sourceOf(toolName, args, {}) !== null
+}
+
+/** 给读屏来源起一个能看懂的名字，用于通知文案。 */
+export function sourceLabel(source) {
+  switch (source) {
+    case 'phone': return '手机屏幕'
+    case 'sense_now:screen': return '桌面画面'
+    case 'sense_now:obs': return 'OBS 画面'
+    case 'sense_now:camera': return '摄像头'
+    case 'sense_now:file': return '视频文件'
+    case 'video_index:live_capture': return '屏幕采集（video_index）'
+    case 'video_index:capture_start': return '截屏采集（video_index）'
+    default: return String(source)
+  }
+}
+
+function runOperation(args, state) {
+  const steps = Array.isArray(args?.steps) ? args.steps : []
+  const pending = Boolean(state?.pendingDestructive)
+  let hasOpen = false
+  let destructive = false
+  const labels = []
+  for (const step of steps) {
+    const action = typeof step?.do === 'string' ? step.do : undefined
+    if (action === 'open') hasOpen = true
+    if (action === 'key' && isDestructiveKey(step?.key)) destructive = true
+    if (looksDestructive(step)) destructive = true
+    if (action === 'tap' || action === 'long') {
+      const element = runStepElement(step, state)
+      if (element && (element.warn || looksDestructive(element.label))) destructive = true
+      if (pending) {
+        const cancel = looksCancel(step) || (element ? looksCancel(element.label) : false)
+        if (!cancel) destructive = true
+      }
+    }
+    if (pending && (action === 'tap_xy' || action === 'swipe')) destructive = true
+    if (SIMULATE_STEPS.has(action)) labels.push(STEP_LABELS[action] ?? action)
+  }
+  const label = labels.length > 0 ? `多步操作（${[...new Set(labels)].join('、')}）` : '多步操作'
+  if (destructive) return { kind: 'destructive', label }
+  if (hasOpen) return { kind: 'open', label: '打开应用/链接' }
+  if (labels.length > 0) return { kind: 'simulate', label }
+  return { kind: 'read', label: '多步读取' }
+}
+
+/**
+ * 给一次读屏工具调用分类：
+ * - read：纯读取屏幕（窗口内放行不提醒）
+ * - simulate：模拟用户操作（窗口内放行，成功后通知栏提醒）
+ * - open：打开应用/链接（每次弹卡确认）
+ * - destructive：删除/清空类操作（每次弹卡确认；依据关键词、删除键、上一屏元素快照的 ⚠/文字，以及删除后确认对话框的待确认状态识别）
+ * 非读屏调用返回 null。
+ */
+export function operationOf(toolName, args = {}, state = {}) {
+  if (typeof toolName !== 'string' || !toolName.startsWith(PHONE_PREFIX)) {
+    return sourceOf(toolName, args, {}) === null ? null : { kind: 'read', label: sourceLabel(sourceOf(toolName, args, {})) }
+  }
+  const tool = toolName.slice(PHONE_PREFIX.length)
+  if (!SCREEN_READING_TOOLS.has(tool)) return null
+  if (tool === 'screen') return { kind: 'read', label: '读取屏幕' }
+  if (tool === 'collect') return { kind: 'read', label: '滚动收集列表' }
+  if (tool === 'open') return { kind: 'open', label: '打开应用/链接' }
+  if (tool === 'tap') {
+    const element = Number.isInteger(args?.id) ? elementFromState(state, args.id, args.screen) : undefined
+    const pending = Boolean(state?.pendingDestructive)
+    const cancel = looksCancel(args) || (element ? looksCancel(element.label) : false)
+    const destructive = looksDestructive(args)
+      || Boolean(element && (element.warn || looksDestructive(element.label)))
+      || (pending && !cancel)
+    return { kind: destructive ? 'destructive' : 'simulate', label: args?.long ? '长按' : '点按' }
+  }
+  if (tool === 'tap_xy') {
+    const action = actionOf(args)
+    const label = action === 'swipe' ? '滑动' : action === 'long' ? '长按' : '坐标操作'
+    const destructive = looksDestructive(args) || Boolean(state?.pendingDestructive)
+    return { kind: destructive ? 'destructive' : 'simulate', label }
+  }
+  if (tool === 'scroll') return { kind: 'simulate', label: '滚动' }
+  if (tool === 'type') return { kind: looksDestructive(args) ? 'destructive' : 'simulate', label: '文字输入' }
+  if (tool === 'key') {
+    const destructive = isDestructiveKey(args?.key) || looksDestructive(args?.key)
+    return { kind: destructive ? 'destructive' : 'simulate', label: destructive ? '按键（删除类）' : '按键' }
+  }
+  if (tool === 'run') return runOperation(args, state)
+  return { kind: 'read', label: '读取屏幕' }
+}
+
+/** 为一次读屏工具调用生成 ask 决策（按操作类型给出不同文案）。 */
+export function screenReadAsk(toolName, kind = 'read') {
+  if (kind === 'open') {
+    return {
+      kind: 'ask',
+      reason: `Opening an app or link through "${toolName}" requires explicit user approval first.`,
+      displayReason: {
+        zh: 'DSH 请求打开应用或链接，确认后才继续',
+        en: 'DSH wants to open an app or link — allow it to continue?',
+      },
+    }
+  }
+  if (kind === 'destructive') {
+    return {
+      kind: 'ask',
+      reason: `Performing a potentially destructive action through "${toolName}" requires explicit user approval first.`,
+      displayReason: {
+        zh: 'DSH 请求执行删除/清空类操作，确认后才继续',
+        en: 'DSH wants to perform a potentially destructive action — allow it to continue?',
+      },
+    }
+  }
+  return {
+    kind: 'ask',
+    reason: `Reading the screen through "${toolName}" requires explicit user approval first.`,
+    displayReason: {
+      zh: 'DSH 请求读取屏幕画面，确认后才继续',
+      en: 'DSH wants to read the screen — allow it to continue?',
+    },
+  }
+}
+
+function sessionKey(exec) {
+  return stringOf(exec?.agent?.id) ?? 'anonymous'
+}
+
+/**
+ * 读屏窗口状态机（可按会话分别持有）。
+ * @param {{ now?: () => number, timeoutMs?: number, notify?: (info: { sessionId: string, source: string, timeoutMs: number, agent?: unknown, kind?: string, label?: string }) => unknown }} options
+ */
+export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS, notify } = {}) {
+  /** @type {Map<string, { window: { source: string, lastActivity: number } | null, senseNowSource?: string, screens: Map<string, Map<number, { label: string, warn: boolean }>>, lastScreenId: string | null, pendingDestructive: { at: number } | null }>} */
+  const sessions = new Map()
+
+  function stateOf(key) {
+    let state = sessions.get(key)
+    if (!state) {
+      state = { window: null, screens: new Map(), lastScreenId: null, pendingDestructive: null }
+      sessions.set(key, state)
+    }
+    return state
+  }
+
+  async function preExecute(exec, next) {
+    const state = stateOf(sessionKey(exec))
+    const source = sourceOf(exec?.name, exec?.arguments, state)
+    if (!source) return next()
+    const time = now()
+    if (state.pendingDestructive && time - state.pendingDestructive.at >= timeoutMs) state.pendingDestructive = null
+    const operation = operationOf(exec.name, exec.arguments, state)
+
+    const active = state.window
+    const windowOpen = Boolean(active && active.source === source && time - active.lastActivity < timeoutMs)
+    // 窗口内只有纯读屏和普通模拟操作直接放行；打开应用与删除类操作每次都要 ask。
+    if (windowOpen && (operation.kind === 'read' || operation.kind === 'simulate')) {
+      const downstream = await next()
+      if (downstream.kind === 'allow') active.lastActivity = now()
+      return downstream
+    }
+
+    const downstream = await next()
+    if (downstream.kind !== 'allow') return downstream
+    return screenReadAsk(exec.name, operation.kind)
+  }
+
+  /** 工具真正执行成功后：记账来源、开启或刷新读屏窗口。 */
+  function onResult(exec, result) {
+    if (!result || result.isError) return
+    const state = stateOf(sessionKey(exec))
+    const source = sourceOf(exec?.name, exec?.arguments, state)
+    if (!source) return
+    const time = now()
+    if (state.pendingDestructive && time - state.pendingDestructive.at >= timeoutMs) state.pendingDestructive = null
+    const operation = operationOf(exec?.name, exec?.arguments, state)
+
+    // 用最新结果里的屏幕快照更新 [编号]→元素映射；删除操作引出确认对话框时记下待确认状态。
+    const parsed = parseScreenText(resultText(result))
+    if (parsed) {
+      state.screens.set(parsed.id, parsed.elements)
+      state.lastScreenId = parsed.id
+      if (state.screens.size > 8) state.screens.delete(state.screens.keys().next().value)
+      if (hasConfirmDialog(parsed)) {
+        if (operation.kind === 'destructive') state.pendingDestructive = { at: time }
+      } else {
+        state.pendingDestructive = null
+      }
+    }
+    if (exec.name === 'sense_now') {
+      const explicit = stringOf(exec.arguments?.source)?.toLowerCase()
+      if (explicit) state.senseNowSource = explicit
+    }
+    const active = state.window
+    const wasActive = active && active.source === source && time - active.lastActivity < timeoutMs
+    state.window = { source, lastActivity: time }
+    // 模拟用户操作：每次成功执行都提醒；其余操作在新开窗、换来源或过期后重新开窗时提醒一次。
+    const shouldNotify = operation.kind === 'simulate' || !wasActive
+    if (shouldNotify && typeof notify === 'function') {
+      try {
+        const pending = notify({
+          sessionId: sessionKey(exec),
+          source,
+          timeoutMs,
+          agent: exec.agent,
+          kind: operation.kind,
+          label: operation.label,
+        })
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {})
+      } catch {
+        // 通知失败不影响读屏窗口
+      }
+    }
+  }
+
+  return { preExecute, onResult }
+}
+
+let notifySeq = 0
+
+/** 构造通知回调：通过 ctx.tools 调 mcp__phone__notify，失败静默忽略但写入诊断日志。 */
+export function makeNotifier(ctx, { log = defaultLog } = {}) {
+  const inflight = new Set()
+  const notify = ({ sessionId, source, timeoutMs, agent, kind = 'read', label }) => {
+    try {
+      const tools = ctx?.tools
+      if (typeof tools?.execute !== 'function') {
+        log(`skipped ${source} session=${sessionId}: ctx.tools.execute unavailable`)
+        return
+      }
+      const minutes = Math.max(1, Math.round(timeoutMs / 60000))
+      const title = kind === 'simulate' ? 'DSH 正在模拟用户操作' : kind === 'destructive' ? 'DSH 正在执行敏感操作' : 'DSH 正在读取屏幕'
+      const text = kind === 'simulate'
+        ? `${label || '模拟操作'} · 会话 ${sessionId} · 已开启 ${minutes} 分钟读屏窗口`
+        : kind === 'destructive'
+        ? `${label || '敏感操作'} · 会话 ${sessionId} · 已开启 ${minutes} 分钟读屏窗口`
+        : `${sourceLabel(source)} · 会话 ${sessionId} · 已开启 ${minutes} 分钟读屏窗口`
+      const call = {
+        type: 'tool-call',
+        id: `screen-read-notify-${Date.now()}-${++notifySeq}`,
+        name: NOTIFY_TOOL,
+        arguments: JSON.stringify({ title, text }),
+      }
+      const controller = new AbortController()
+      const entry = { controller, timer: null }
+      const timer = setTimeout(() => controller.abort(), NOTIFY_TIMEOUT_MS)
+      entry.timer = timer
+      inflight.add(entry)
+      timer.unref?.()
+      Promise.resolve()
+        .then(() => tools.execute({ calls: [call], signal: controller.signal, agent }))
+        .then((outcome) => {
+          const result = Array.isArray(outcome?.results) ? outcome.results[0] : undefined
+          const text = result?.content?.[0]?.text
+          log(`result ${source} session=${sessionId}: ${result?.isError ? `error ${String(text ?? '').slice(0, 160)}` : 'ok'}`)
+        })
+        .catch((error) => log(`failed ${source} session=${sessionId}: ${error?.message ?? String(error)}`))
+        .finally(() => {
+          clearTimeout(timer)
+          inflight.delete(entry)
+        })
+    } catch (error) {
+      log(`threw ${source} session=${sessionId}: ${error?.message ?? String(error)}`)
+    }
+  }
+  // 热卸载时中止在途通知并清掉超时定时器，避免卸载后继续调用工具。
+  notify.dispose = () => {
+    for (const { controller, timer } of inflight) {
+      clearTimeout(timer)
+      controller.abort()
+    }
+    inflight.clear()
+  }
+  return notify
+}
+
+/** 热插拔开关：config.enabled 为 false 时不注册任何监听（默认开启）。 */
+export function isEnabled(config) {
+  return config?.enabled !== false
+}
+
+export function apply(ctx, config = {}) {
+  defaultLog(`apply enabled=${isEnabled(config)}`)
+  if (!isEnabled(config)) return
+  const notify = makeNotifier(ctx)
+  const gate = createGate({ notify })
+  ctx.on('tools/pre-execute', (exec, next) => gate.preExecute(exec, next))
+  ctx.on('tools/result', (exec, result) => gate.onResult(exec, result))
+  ctx.on('dispose', () => notify.dispose())
+}
+

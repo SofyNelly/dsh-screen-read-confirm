@@ -1,0 +1,549 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, looksDestructive, makeNotifier, operationOf, parseScreenText, screenReadAsk, sourceLabel, sourceOf, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
+
+const allow = async () => ({ kind: 'allow' })
+const agent = (id) => ({ id })
+
+function call(gate, name, args = {}, id = 'session-1') {
+  return gate.preExecute({ name, arguments: args, agent: agent(id) }, allow)
+}
+
+function succeed(gate, name, args = {}, id = 'session-1') {
+  gate.onResult({ name, arguments: args, agent: agent(id) }, { isError: false })
+}
+
+test('读屏工具识别：phone 9 个、sense_now 读屏 action、video_index 采集 action', () => {
+  for (const name of SCREEN_READING_TOOLS) assert.equal(isScreenReadingTool(`mcp__phone__${name}`), true, name)
+  assert.equal(SCREEN_READING_TOOLS.size, 9)
+
+  assert.equal(sourceOf('sense_now', {}), 'sense_now:screen')
+  assert.equal(sourceOf('sense_now', { action: 'watch' }), 'sense_now:screen')
+  assert.equal(sourceOf('sense_now', { source: 'camera' }), 'sense_now:camera')
+  assert.equal(sourceOf('sense_now', { action: 'peek' }), 'sense_now:screen')
+  assert.equal(sourceOf('sense_now', { action: 'start' }), 'sense_now:screen')
+  assert.equal(sourceOf('sense_now', { action: 'status' }), null)
+  assert.equal(sourceOf('sense_now', { action: 'stop' }), null)
+
+  assert.equal(sourceOf('video_index', { action: 'live_capture' }), 'video_index:live_capture')
+  assert.equal(sourceOf('video_index', { action: 'capture_start' }), 'video_index:capture_start')
+  assert.equal(sourceOf('video_index', { action: 'query' }), null)
+
+  for (const name of ['mcp__phone__diagnostics', 'mcp__phone__handoff', 'bash', 'read']) {
+    assert.equal(isScreenReadingTool(name), false, name)
+  }
+  assert.equal(isScreenReadingTool(undefined), false)
+})
+
+test('operationOf 操作分类：纯读屏 / 模拟用户操作 / 打开应用或链接', () => {
+  assert.deepEqual(operationOf('mcp__phone__screen'), { kind: 'read', label: '读取屏幕' })
+  assert.deepEqual(operationOf('mcp__phone__collect'), { kind: 'read', label: '滚动收集列表' })
+  assert.deepEqual(operationOf('mcp__phone__open', { app: '时钟' }), { kind: 'open', label: '打开应用/链接' })
+
+  assert.deepEqual(operationOf('mcp__phone__tap', { on: { text: '设置' } }), { kind: 'simulate', label: '点按' })
+  assert.deepEqual(operationOf('mcp__phone__tap', { long: true }), { kind: 'simulate', label: '长按' })
+  assert.deepEqual(operationOf('mcp__phone__tap_xy', { x: 1, y: 2 }), { kind: 'simulate', label: '坐标操作' })
+  assert.deepEqual(operationOf('mcp__phone__tap_xy', { action: 'swipe' }), { kind: 'simulate', label: '滑动' })
+  assert.deepEqual(operationOf('mcp__phone__scroll', { direction: 'down' }), { kind: 'simulate', label: '滚动' })
+  assert.deepEqual(operationOf('mcp__phone__type', { text: 'hi' }), { kind: 'simulate', label: '文字输入' })
+  assert.deepEqual(operationOf('mcp__phone__key', { key: 'back' }), { kind: 'simulate', label: '按键' })
+
+  // run 按步骤归类：含 open 归"打开应用"，含模拟动作归"模拟用户操作"，否则纯读屏
+  assert.equal(operationOf('mcp__phone__run', { steps: [{ do: 'open', app: '时钟' }, { do: 'read' }] }).kind, 'open')
+  assert.equal(operationOf('mcp__phone__run', { steps: [{ do: 'tap', on: { text: '设置' } }, { do: 'scroll', direction: 'down' }, { do: 'read' }] }).kind, 'simulate')
+  assert.match(operationOf('mcp__phone__run', { steps: [{ do: 'tap' }, { do: 'scroll' }] }).label, /多步操作（点按、滚动）/)
+  assert.equal(operationOf('mcp__phone__run', { steps: [{ do: 'read' }, { do: 'collect' }, { do: 'wait' }] }).kind, 'read')
+  assert.equal(operationOf('mcp__phone__run', {}).kind, 'read')
+  assert.equal(operationOf('mcp__phone__run', { steps: [{ do: 'open', app: '时钟' }, { do: 'tap' }] }).kind, 'open')
+
+  // 删除/清空类操作：按钮文案、输入文本、删除键都升级为 destructive
+  assert.equal(operationOf('mcp__phone__tap', { on: { text: '删除' } }).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__tap', { text: '卸载' }).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__tap', { on: { desc: 'Clear all' } }).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__type', { text: '清空' }).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__type', { text: 'hello' }).kind, 'simulate')
+  assert.equal(operationOf('mcp__phone__key', { key: 'delete' }).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__key', { key: 'backspace' }).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__key', { key: 'KEYCODE_DEL' }).kind, 'destructive')
+  assert.equal(isDestructiveKey('back'), false)
+  assert.equal(looksDestructive({ text: 'Delete all' }), true)
+  assert.equal(operationOf('mcp__phone__run', { steps: [{ do: 'tap', on: { text: '删除' } }, { do: 'read' }] }).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__run', { steps: [{ do: 'key', key: 'backspace' }] }).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__run', { steps: [{ do: 'type', text: '重置' }] }).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__run', { steps: [{ do: 'scroll', direction: 'down' }, { do: 'tap', on: { text: '删除' } }] }).kind, 'destructive')
+  // destructive 优先于 open：同一次 run 里的删除步骤冒泡为删除类确认
+  assert.equal(operationOf('mcp__phone__run', { steps: [{ do: 'open', app: '时钟' }, { do: 'tap', on: { text: '删除' } }] }).kind, 'destructive')
+
+  // 其他读屏来源都是纯读屏
+  assert.deepEqual(operationOf('sense_now', { action: 'watch' }), { kind: 'read', label: '桌面画面' })
+  assert.deepEqual(operationOf('video_index', { action: 'live_capture' }), { kind: 'read', label: '屏幕采集（video_index）' })
+  assert.equal(operationOf('mcp__phone__apps'), null)
+  assert.equal(operationOf('mcp__phone__notify'), null)
+  assert.equal(operationOf('bash'), null)
+})
+
+test('parseScreenText 解析屏幕编号、元素文字与 ⚠ 标记；tap 按快照 id 还原删除元素', () => {
+  const text = [
+    '已提交点击「编辑」。',
+    '',
+    '屏幕 s103·MT管理器·横屏·键盘收起·共 11 项（歧义原文加引号）',
+    '顶部',
+    ' [1] 复制行 @1440,100',
+    ' [2] 剪切行',
+    ' ⚠[3] 删除行',
+    '中部',
+    ' ⚠[4] 清空行',
+    ' [5] 替换行',
+    '',
+    '截图上的数字是元素编号；tap_xy 用截图像素（1300×813）。',
+    '本机文字区域（方括号编号可用于 tap）：',
+    '[3] 文字区域 "删除行"',
+  ].join('\n')
+  const parsed = parseScreenText(text)
+  assert.equal(parsed.id, 's103')
+  assert.equal(parsed.elements.size, 5)
+  assert.deepEqual(parsed.elements.get(1), { label: '复制行', warn: false })
+  assert.deepEqual(parsed.elements.get(3), { label: '删除行', warn: true })
+  assert.equal(parsed.elements.get(4).warn, true)
+  assert.equal(parseScreenText('没有屏幕'), null)
+  assert.equal(parseScreenText(undefined), null)
+
+  const state = { screens: new Map([['s103', parsed.elements]]), lastScreenId: 's103', pendingDestructive: null }
+  assert.equal(operationOf('mcp__phone__tap', { screen: 's103', id: 3 }, state).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__tap', { screen: 's103', id: 2 }, state).kind, 'destructive') // 剪切行
+  assert.equal(operationOf('mcp__phone__tap', { id: 3 }, state).kind, 'destructive') // 省略 screen 用最近一屏
+  assert.equal(operationOf('mcp__phone__tap', { screen: 's103', id: 5 }, state).kind, 'simulate')
+  assert.equal(operationOf('mcp__phone__tap', { screen: 's103', id: 3 }, {}).kind, 'simulate') // 无快照时无法还原
+  assert.equal(operationOf('mcp__phone__run', { steps: [{ do: 'tap', on: { screen: 's103', id: 3 } }, { do: 'read' }] }, state).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__run', { steps: [{ do: 'tap', on: { screen: 's103', id: 5 } }, { do: 'read' }] }, state).kind, 'simulate')
+})
+
+test('ask 决策带有中英文提示，供授权卡显示', () => {
+  const decision = screenReadAsk('mcp__phone__screen')
+  assert.equal(decision.kind, 'ask')
+  assert.match(decision.reason, /mcp__phone__screen/)
+  assert.equal(typeof decision.displayReason.zh, 'string')
+  assert.equal(typeof decision.displayReason.en, 'string')
+
+  const openDecision = screenReadAsk('mcp__phone__open', 'open')
+  assert.equal(openDecision.kind, 'ask')
+  assert.match(openDecision.reason, /mcp__phone__open/)
+  assert.match(openDecision.displayReason.zh, /打开应用/)
+
+  const destructiveDecision = screenReadAsk('mcp__phone__tap', 'destructive')
+  assert.equal(destructiveDecision.kind, 'ask')
+  assert.match(destructiveDecision.reason, /mcp__phone__tap/)
+  assert.match(destructiveDecision.displayReason.zh, /删除\/清空/)
+})
+
+test('未授权时读屏必须 ask；下游拒绝/取消不被覆盖；非读屏工具直接放过', async () => {
+  const gate = createGate()
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+  assert.equal((await call(gate, 'sense_now', {})).kind, 'ask')
+  assert.equal((await call(gate, 'video_index', { action: 'live_capture' })).kind, 'ask')
+  assert.deepEqual(await call(gate, 'mcp__phone__diagnostics'), { kind: 'allow' })
+  assert.deepEqual(await call(gate, 'sense_now', { action: 'status' }), { kind: 'allow' })
+
+  const denied = await gate.preExecute(
+    { name: 'mcp__phone__tap', arguments: {}, agent: agent('s') },
+    async () => ({ kind: 'deny', reason: 'no' }),
+  )
+  assert.deepEqual(denied, { kind: 'deny', reason: 'no' })
+  const cancelled = await gate.preExecute(
+    { name: 'mcp__phone__run', arguments: {}, agent: agent('s') },
+    async () => ({ kind: 'cancel' }),
+  )
+  assert.deepEqual(cancelled, { kind: 'cancel' })
+})
+
+test('窗口内纯读屏与模拟用户操作放行，打开应用仍 ask；其他会话仍 ask', async () => {
+  const gate = createGate()
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+  succeed(gate, 'mcp__phone__screen')
+
+  assert.deepEqual(await call(gate, 'mcp__phone__screen'), { kind: 'allow' })
+  assert.deepEqual(await call(gate, 'mcp__phone__tap'), { kind: 'allow' })
+  assert.deepEqual(await call(gate, 'mcp__phone__run'), { kind: 'allow' })
+  assert.equal((await call(gate, 'mcp__phone__open', { app: '时钟' })).kind, 'ask')
+  assert.equal((await call(gate, 'mcp__phone__run', { steps: [{ do: 'open', app: '时钟' }, { do: 'read' }] })).kind, 'ask')
+  assert.equal((await call(gate, 'mcp__phone__tap', {}, 'session-2')).kind, 'ask')
+})
+
+test('窗口内每次打开应用都要确认：确认成功也不放行下一次；下游拒绝不被覆盖', async () => {
+  const sent = []
+  const gate = createGate({ notify: (info) => sent.push(info) })
+  succeed(gate, 'mcp__phone__screen')
+  assert.equal(sent.length, 1)
+
+  const openCall = { app: '时钟' }
+  assert.equal((await call(gate, 'mcp__phone__open', openCall)).kind, 'ask')
+  succeed(gate, 'mcp__phone__open', openCall)
+  assert.equal(sent.length, 1) // 已确认的打开应用执行成功不再额外通知
+  assert.equal((await call(gate, 'mcp__phone__open', openCall)).kind, 'ask')
+
+  const runOpen = { steps: [{ do: 'open', app: '时钟' }, { do: 'read' }] }
+  assert.equal((await call(gate, 'mcp__phone__run', runOpen)).kind, 'ask')
+  const denied = await gate.preExecute(
+    { name: 'mcp__phone__open', arguments: openCall, agent: agent('session-1') },
+    async () => ({ kind: 'deny', reason: 'no' }),
+  )
+  assert.deepEqual(denied, { kind: 'deny', reason: 'no' })
+})
+
+test('窗口内模拟用户操作放行，成功执行后每次都用通知栏提醒；失败不提醒', async () => {
+  const sent = []
+  const gate = createGate({ notify: (info) => sent.push(info) })
+
+  // 无窗口时先 ask（模拟操作也会带回新屏幕）
+  assert.equal((await call(gate, 'mcp__phone__tap', { on: { text: '设置' } })).kind, 'ask')
+  succeed(gate, 'mcp__phone__tap', { on: { text: '设置' } })
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].kind, 'simulate')
+  assert.equal(sent[0].label, '点按')
+
+  // 窗口内放行：执行成功才提醒
+  assert.deepEqual(await call(gate, 'mcp__phone__tap', { on: { text: '设置' } }), { kind: 'allow' })
+  assert.equal(sent.length, 1)
+  succeed(gate, 'mcp__phone__tap', { on: { text: '设置' } })
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].kind, 'simulate')
+  assert.equal(sent[1].label, '点按')
+
+  // run 里的模拟步骤：放行并提醒，文案列出动作
+  const runSim = { steps: [{ do: 'scroll', direction: 'down' }, { do: 'tap', on: { text: '设置' } }, { do: 'read' }] }
+  assert.deepEqual(await call(gate, 'mcp__phone__run', runSim), { kind: 'allow' })
+  succeed(gate, 'mcp__phone__run', runSim)
+  assert.equal(sent.length, 3)
+  assert.equal(sent[2].kind, 'simulate')
+  assert.equal(sent[2].label, '多步操作（滚动、点按）')
+
+  // 执行失败（isError）不提醒
+  gate.onResult({ name: 'mcp__phone__tap', arguments: {}, agent: agent('session-1') }, { isError: true })
+  gate.onResult({ name: 'mcp__phone__run', arguments: runSim, agent: agent('session-1') }, { isError: true })
+  assert.equal(sent.length, 3)
+})
+
+test('窗口内删除/清空类操作仍需每次确认，允许后不额外通知；普通模拟操作不受影响', async () => {
+  const sent = []
+  const gate = createGate({ notify: (info) => sent.push(info) })
+  succeed(gate, 'mcp__phone__screen')
+  assert.equal(sent.length, 1)
+
+  const deleteTap = { on: { text: '删除' } }
+  const asked = await call(gate, 'mcp__phone__tap', deleteTap)
+  assert.equal(asked.kind, 'ask')
+  assert.match(asked.displayReason.zh, /删除\/清空/)
+  succeed(gate, 'mcp__phone__tap', deleteTap)
+  assert.equal(sent.length, 1) // 已弹卡确认过，执行成功不再额外通知
+  // 确认过也不免掉下一次删除操作
+  assert.equal((await call(gate, 'mcp__phone__tap', deleteTap)).kind, 'ask')
+
+  const deleteKey = await call(gate, 'mcp__phone__key', { key: 'backspace' })
+  assert.equal(deleteKey.kind, 'ask')
+  assert.match(deleteKey.displayReason.zh, /删除\/清空/)
+
+  const runDelete = { steps: [{ do: 'tap', on: { text: '清空' } }, { do: 'read' }] }
+  assert.equal((await call(gate, 'mcp__phone__run', runDelete)).kind, 'ask')
+  // 下游拒绝不被覆盖，且不通知
+  const denied = await gate.preExecute(
+    { name: 'mcp__phone__tap', arguments: deleteTap, agent: agent('session-1') },
+    async () => ({ kind: 'deny', reason: 'no' }),
+  )
+  assert.deepEqual(denied, { kind: 'deny', reason: 'no' })
+  assert.equal(sent.length, 1)
+
+  // 窗口内普通操作仍然放行并提醒
+  const ok = { on: { text: '设置' } }
+  assert.deepEqual(await call(gate, 'mcp__phone__tap', ok), { kind: 'allow' })
+  succeed(gate, 'mcp__phone__tap', ok)
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].kind, 'simulate')
+
+  // 纯读屏仍然直接放行、不提醒
+  assert.deepEqual(await call(gate, 'mcp__phone__screen'), { kind: 'allow' })
+  succeed(gate, 'mcp__phone__screen')
+  assert.equal(sent.length, 2)
+})
+
+test('删除操作引出确认对话框：确定/坐标/无关键词的 id 点击仍需确认，取消放行；对话框消失后恢复', async () => {
+  const screenResult = (id, body) => ({ isError: false, content: [{ type: 'text', text: `屏幕 ${id}·文件管理·横屏·键盘收起·共 7 项\n${body}` }] })
+  const dialogBody = ' [5] 勾选框 移动到回收站 · ✓\n [6] 按钮 取消\n [7] 文本 确定'
+  const gate = createGate()
+  succeed(gate, 'mcp__phone__screen') // 开窗
+
+  const delArgs = { text: '删除' }
+  assert.equal((await call(gate, 'mcp__phone__tap', delArgs)).kind, 'ask')
+  gate.onResult({ name: 'mcp__phone__tap', arguments: delArgs, agent: agent('session-1') }, screenResult('s131', dialogBody))
+
+  // 对话框待确认期间：点「确定」、坐标操作、按快照 id 点「确定」都要确认
+  assert.equal((await call(gate, 'mcp__phone__tap', { text: '确定' })).kind, 'ask')
+  assert.equal((await call(gate, 'mcp__phone__tap_xy', { x: 1, y: 2 })).kind, 'ask')
+  const byIdConfirm = await call(gate, 'mcp__phone__tap', { screen: 's131', id: 7 })
+  assert.equal(byIdConfirm.kind, 'ask')
+  assert.match(byIdConfirm.displayReason.zh, /删除\/清空/)
+  // run 里包含对话框「确定」步骤也要确认
+  assert.equal((await call(gate, 'mcp__phone__run', { steps: [{ do: 'tap', on: { text: '确定' } }, { do: 'read' }] })).kind, 'ask')
+  // 点「取消」（按文案或按快照 id）放行，仍是模拟操作
+  assert.deepEqual(await call(gate, 'mcp__phone__tap', { screen: 's131', id: 6 }), { kind: 'allow' })
+  assert.deepEqual(await call(gate, 'mcp__phone__run', { steps: [{ do: 'tap', on: { text: '取消' } }, { do: 'read' }] }), { kind: 'allow' })
+
+  // 取消后对话框消失：清掉待确认状态，普通点按恢复放行
+  gate.onResult(
+    { name: 'mcp__phone__tap', arguments: { screen: 's131', id: 6 }, agent: agent('session-1') },
+    screenResult('s132', ' [1] 文本 文件列表\n [2] 按钮 删除'),
+  )
+  assert.deepEqual(await call(gate, 'mcp__phone__tap', { text: '设置' }), { kind: 'allow' })
+  assert.deepEqual(await call(gate, 'mcp__phone__tap_xy', { x: 1, y: 2 }), { kind: 'allow' })
+
+  // 对话框仍在时确认状态不丢：删除后再次出现对话框，再点「确定」仍要确认
+  gate.onResult({ name: 'mcp__phone__tap', arguments: delArgs, agent: agent('session-1') }, screenResult('s133', dialogBody))
+  gate.onResult({ name: 'mcp__phone__tap', arguments: { text: '确定' }, agent: agent('session-1') }, screenResult('s134', dialogBody))
+  assert.equal((await call(gate, 'mcp__phone__tap', { text: '确定' })).kind, 'ask')
+  // 执行成功后无对话框：清掉状态
+  gate.onResult({ name: 'mcp__phone__tap', arguments: { text: '确定' }, agent: agent('session-1') }, screenResult('s135', ' [1] 文本 文件列表'))
+  assert.deepEqual(await call(gate, 'mcp__phone__tap', { text: '设置' }), { kind: 'allow' })
+})
+
+test('拒绝或执行失败（isError）不会开启读屏窗口', async () => {
+  const gate = createGate()
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+  gate.onResult({ name: 'mcp__phone__screen', arguments: {}, agent: agent('session-1') }, { isError: true })
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+})
+
+test('空闲 15 分钟滑动过期：读屏动作会刷新活跃时间', async () => {
+  let clock = 0
+  const gate = createGate({ now: () => clock, timeoutMs: IDLE_TIMEOUT_MS })
+  succeed(gate, 'mcp__phone__screen')
+
+  clock = 14 * 60 * 1000 + 59 * 1000
+  assert.deepEqual(await call(gate, 'mcp__phone__screen'), { kind: 'allow' }) // 刷新活跃时间
+  clock += 14 * 60 * 1000 + 59 * 1000
+  assert.deepEqual(await call(gate, 'mcp__phone__tap'), { kind: 'allow' })
+  clock += 15 * 60 * 1000
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+})
+
+test('切换读屏来源重新弹卡：手机 → 桌面 → 摄像头 → 手机', async () => {
+  let clock = 0
+  const gate = createGate({ now: () => clock, timeoutMs: IDLE_TIMEOUT_MS })
+  succeed(gate, 'mcp__phone__screen')
+
+  // 手机 → sense_now 桌面
+  assert.equal((await call(gate, 'sense_now', { action: 'watch' })).kind, 'ask')
+  succeed(gate, 'sense_now', { action: 'watch' })
+  assert.deepEqual(await call(gate, 'sense_now', { action: 'peek' }), { kind: 'allow' })
+  // 同来源（省略 source 沿用 camera 之前需先授权 camera）
+  assert.equal((await call(gate, 'sense_now', { action: 'watch', source: 'camera' })).kind, 'ask')
+  succeed(gate, 'sense_now', { action: 'watch', source: 'camera' })
+  clock += 1000
+  // 省略 source 时沿用上一次生效的 camera，仍同来源放行
+  assert.deepEqual(await call(gate, 'sense_now', { action: 'peek' }), { kind: 'allow' })
+  assert.equal(sourceOf('sense_now', { action: 'watch' }, { senseNowSource: 'camera' }), 'sense_now:camera')
+  // 切回手机 → 重新弹卡
+  assert.equal((await call(gate, 'mcp__phone__scroll')).kind, 'ask')
+  succeed(gate, 'mcp__phone__scroll')
+  assert.deepEqual(await call(gate, 'mcp__phone__key'), { kind: 'allow' })
+  // video_index 是新来源
+  assert.equal((await call(gate, 'video_index', { action: 'live_capture' })).kind, 'ask')
+})
+
+test('apply 同时注册 pre-execute 与 tools/result，端到端开启窗口', async () => {
+  const handlers = {}
+  apply({ on(name, fn) { handlers[name] = fn } })
+  assert.equal(typeof handlers['tools/pre-execute'], 'function')
+  assert.equal(typeof handlers['tools/result'], 'function')
+
+  const exec = { name: 'mcp__phone__screen', arguments: {}, agent: agent('e2e') }
+  assert.equal((await handlers['tools/pre-execute'](exec, allow)).kind, 'ask')
+  handlers['tools/result'](exec, { isError: false })
+  assert.deepEqual(await handlers['tools/pre-execute'](exec, allow), { kind: 'allow' })
+
+  const other = { name: 'sense_now', arguments: {}, agent: agent('e2e') }
+  assert.equal((await handlers['tools/pre-execute'](other, allow)).kind, 'ask')
+})
+
+test('通知在成功开窗时发一次：新开窗、换来源、过期后重开会提醒，窗口内不重复', async () => {
+  let clock = 0
+  const sent = []
+  const gate = createGate({ now: () => clock, notify: (info) => sent.push(info) })
+
+  // 新开窗：成功执行后通知一次
+  succeed(gate, 'mcp__phone__screen')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].sessionId, 'session-1')
+  assert.equal(sent[0].source, 'phone')
+  assert.equal(sent[0].timeoutMs, IDLE_TIMEOUT_MS)
+  assert.equal(sent[0].agent.id, 'session-1')
+
+  // 窗口内同来源纯读屏放行且不再通知
+  assert.deepEqual(await call(gate, 'mcp__phone__screen'), { kind: 'allow' })
+  succeed(gate, 'mcp__phone__screen')
+  assert.equal(sent.length, 1)
+
+  // 窗口内模拟用户操作：放行，成功执行后提醒
+  assert.deepEqual(await call(gate, 'mcp__phone__tap'), { kind: 'allow' })
+  succeed(gate, 'mcp__phone__tap')
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].kind, 'simulate')
+  assert.equal(sent[1].label, '点按')
+
+  // 切换来源：授权成功后重新通知
+  assert.equal((await call(gate, 'sense_now', {})).kind, 'ask')
+  succeed(gate, 'sense_now', {})
+  assert.equal(sent.length, 3)
+  assert.equal(sent[2].source, 'sense_now:screen')
+
+  // 过期后重新授权并开窗：再次通知
+  clock += IDLE_TIMEOUT_MS
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+  succeed(gate, 'mcp__phone__screen')
+  assert.equal(sent.length, 4)
+  assert.equal(sent[3].source, 'phone')
+
+  // 失败或非读屏结果不通知
+  gate.onResult({ name: 'mcp__phone__screen', arguments: {}, agent: agent('session-1') }, { isError: true })
+  succeed(gate, 'mcp__phone__diagnostics')
+  assert.equal(sent.length, 4)
+})
+
+test('通知抛异常或返回拒绝的 Promise 不影响开窗放行', async () => {
+  const gate = createGate({ notify: () => { throw new Error('sync boom') } })
+  succeed(gate, 'mcp__phone__screen')
+  assert.deepEqual(await call(gate, 'mcp__phone__screen'), { kind: 'allow' })
+
+  const asyncGate = createGate({ notify: () => Promise.reject(new Error('async boom')) })
+  succeed(asyncGate, 'mcp__phone__screen')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(await call(asyncGate, 'mcp__phone__screen'), { kind: 'allow' })
+})
+
+test('makeNotifier 通过 ctx.tools.execute 调 mcp__phone__notify，写明来源与会话', async () => {
+  const calls = []
+  const logs = []
+  const ctx = {
+    tools: {
+      execute: async (input) => {
+        calls.push(input)
+        return { results: [], additionalContexts: [], concluded: true }
+      },
+    },
+  }
+  makeNotifier(ctx, { log: (line) => logs.push(line) })(
+    { sessionId: 'sess-9', source: 'phone', timeoutMs: IDLE_TIMEOUT_MS, agent: agent('a1') },
+  )
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(calls.length, 1)
+  const [toolCall] = calls[0].calls
+  assert.equal(toolCall.type, 'tool-call')
+  assert.equal(toolCall.name, NOTIFY_TOOL)
+  const args = JSON.parse(toolCall.arguments)
+  assert.equal(args.title, 'DSH 正在读取屏幕')
+  assert.match(args.text, /手机屏幕/)
+  assert.match(args.text, /sess-9/)
+  assert.match(args.text, /15 分钟/)
+  assert.equal(calls[0].agent.id, 'a1')
+  assert.ok(calls[0].signal)
+  assert.deepEqual(logs, ['result phone session=sess-9: ok'])
+
+  // 没有 tools.execute 时静默跳过但记日志；execute 失败也静默但记日志
+  assert.doesNotThrow(() => makeNotifier({}, { log: (line) => logs.push(line) })(
+    { sessionId: 'x', source: 'phone', timeoutMs: IDLE_TIMEOUT_MS },
+  ))
+  assert.match(logs[1], /skipped phone session=x: ctx\.tools\.execute unavailable/)
+  const failing = makeNotifier({ tools: { execute: async () => { throw new Error('mcp down') } } }, { log: (line) => logs.push(line) })
+  assert.doesNotThrow(() => failing({ sessionId: 'x', source: 'phone', timeoutMs: IDLE_TIMEOUT_MS }))
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.match(logs[2], /failed phone session=x: mcp down/)
+
+  // 通知工具返回 isError 时记录错误文本
+  const erroring = makeNotifier(
+    { tools: { execute: async () => ({ results: [{ isError: true, content: [{ type: 'text', text: '通知权限未开启' }] }] }) } },
+    { log: (line) => logs.push(line) },
+  )
+  erroring({ sessionId: 'x', source: 'phone', timeoutMs: IDLE_TIMEOUT_MS })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.match(logs[3], /result phone session=x: error 通知权限未开启/)
+
+  // 模拟用户操作：标题和正文换成操作提示
+  const before = calls.length
+  makeNotifier(ctx, { log: (line) => logs.push(line) })(
+    { sessionId: 'sess-9', source: 'phone', timeoutMs: IDLE_TIMEOUT_MS, agent: agent('a1'), kind: 'simulate', label: '点按' },
+  )
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(calls.length, before + 1)
+  const simulateArgs = JSON.parse(calls[calls.length - 1].calls[0].arguments)
+  assert.equal(simulateArgs.title, 'DSH 正在模拟用户操作')
+  assert.match(simulateArgs.text, /点按/)
+  assert.match(simulateArgs.text, /sess-9/)
+  assert.match(simulateArgs.text, /15 分钟/)
+
+  // 破坏性操作（新开窗时）标题换成敏感操作提示
+  const beforeSel = calls.length
+  makeNotifier(ctx, { log: (line) => logs.push(line) })(
+    { sessionId: 'sess-9', source: 'phone', timeoutMs: IDLE_TIMEOUT_MS, agent: agent('a1'), kind: 'destructive', label: '删除行' },
+  )
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(calls.length, beforeSel + 1)
+  const destructiveArgs = JSON.parse(calls[calls.length - 1].calls[0].arguments)
+  assert.equal(destructiveArgs.title, 'DSH 正在执行敏感操作')
+  assert.match(destructiveArgs.text, /删除行/)
+})
+
+test('插件声明 inject tools，访问 ctx.tools 抛错时会记入诊断日志', () => {
+  assert.deepEqual(inject, ['tools'])
+
+  const logs = []
+  const ctx = {}
+  Object.defineProperty(ctx, 'tools', {
+    get() { throw new Error('cannot get property "tools" without inject') },
+  })
+  assert.doesNotThrow(() => makeNotifier(ctx, { log: (line) => logs.push(line) })(
+    { sessionId: 'sess-1', source: 'phone', timeoutMs: IDLE_TIMEOUT_MS },
+  ))
+  assert.match(logs[0], /threw phone session=sess-1: cannot get property "tools" without inject/)
+})
+
+test('热插拔：enabled:false 时不注册监听，dispose 时中止在途通知', async () => {
+  assert.equal(isEnabled(undefined), true)
+  assert.equal(isEnabled({}), true)
+  assert.equal(isEnabled({ enabled: true }), true)
+  assert.equal(isEnabled({ enabled: false }), false)
+
+  const disabledHandlers = {}
+  apply({ on(name, fn) { disabledHandlers[name] = fn } }, { enabled: false })
+  assert.equal(disabledHandlers['tools/pre-execute'], undefined)
+  assert.equal(disabledHandlers['tools/result'], undefined)
+
+  const handlers = {}
+  let aborted = false
+  const ctx = {
+    on(name, fn) { handlers[name] = fn },
+    tools: {
+      execute: ({ signal }) => new Promise(() => {
+        signal.addEventListener('abort', () => { aborted = true })
+      }),
+    },
+  }
+  apply(ctx)
+  assert.equal(typeof handlers['tools/pre-execute'], 'function')
+  assert.equal(typeof handlers['tools/result'], 'function')
+  assert.equal(typeof handlers['dispose'], 'function')
+
+  // 一次成功的读屏会开启窗口并发出通知（在途）
+  handlers['tools/result']({ name: 'mcp__phone__screen', arguments: {}, agent: agent('h1') }, { isError: false })
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  handlers.dispose()
+  assert.equal(aborted, true)
+})
+
+test('sourceLabel 给各读屏来源可读名称', () => {
+  assert.equal(sourceLabel('phone'), '手机屏幕')
+  assert.equal(sourceLabel('sense_now:screen'), '桌面画面')
+  assert.equal(sourceLabel('sense_now:obs'), 'OBS 画面')
+  assert.equal(sourceLabel('sense_now:camera'), '摄像头')
+  assert.equal(sourceLabel('sense_now:file'), '视频文件')
+  assert.equal(sourceLabel('video_index:live_capture'), '屏幕采集（video_index）')
+  assert.equal(sourceLabel('video_index:capture_start'), '截屏采集（video_index）')
+  assert.equal(sourceLabel('other'), 'other')
+})

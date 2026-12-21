@@ -1,0 +1,6 @@
+node_modules/
+notify.log
+screen-read-confirm.log
+*.bak-*
+*.tgz
+.DS_Store

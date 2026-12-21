@@ -1,0 +1,10 @@
+# dsh-screen-read-confirm 组合包入口：插入读屏门禁插件。
+# 停用：在自己的 profile cordis.patch.yml 里追加
+#   - id: dsh-screen-read-confirm
+#     config:
+#       enabled: false
+- insert:
+    - id: dsh-screen-read-confirm
+      name: dsh-screen-read-confirm
+      config:
+        enabled: true
