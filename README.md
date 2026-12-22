@@ -2,7 +2,8 @@
 
 DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一次 / 拒绝）；读屏窗口内放行纯读屏与普通模拟操作，打开应用与删除/清空类操作每次都确认；读屏开窗与模拟操作会通过手机通知栏提醒。
 
-- 版本：0.1.3
+- 版本：0.1.4
+- 显示名：读屏授权确认（`locale/zh.json` 的 `meta.title`；英文名 `Screen-read confirmation`）
 - 许可：MIT
 - 适用：DeepSeek Harness（Cordis）`>=0.3.0-rc.2 <0.4.0-0` + DSH Go 手机操控 MCP 工具
 

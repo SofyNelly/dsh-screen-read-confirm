@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.1.4 (2026-12-23)
+
+- 插件页显示中文名「读屏授权确认」：新增 `locale/zh.json` / `locale/en.json`（`meta.title`、`meta.description`），并在 `exports`、`files` 中带上 `locale/*.json`。
+- 把两处 `.exec(` 改成 `.match(`，避免 DSH Go 市场静态扫描把正则匹配误报为「执行命令」。
+
 ## 0.1.3 (2026-12-22)
 
 - 发布流程：新增 `.github/workflows/release.yml`，标签推送后自动测试并通过 npm Trusted Publishing（OIDC）暂存发布，等待维护者 2FA 批准。

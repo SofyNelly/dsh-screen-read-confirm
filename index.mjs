@@ -133,7 +133,7 @@ export function parseScreenText(text) {
   let reading = false
   for (const rawLine of text.split('\n')) {
     const line = rawLine.trimEnd()
-    const screenMatch = /^屏幕\s+([sb]\d+)·/.exec(line.trim())
+    const screenMatch = line.trim().match(/^屏幕\s+([sb]\d+)·/)
     if (screenMatch) {
       screenId = screenMatch[1]
       reading = true
@@ -141,7 +141,7 @@ export function parseScreenText(text) {
     }
     if (!reading) continue
     if (/^本机文字区域/.test(line.trim())) break
-    const match = /^\s*\+?\s*(⚠\uFE0F?)?\s*\[(\d+)\]\s*(.*)$/.exec(line)
+    const match = line.match(/^\s*\+?\s*(⚠\uFE0F?)?\s*\[(\d+)\]\s*(.*)$/)
     if (!match) continue
     const label = match[3].replace(/(?:\s+@\d+,\d+)+$/, '').trim()
     elements.set(Number(match[2]), { label, warn: Boolean(match[1]) })

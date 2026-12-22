@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Screen-read confirmation",
+    "description": "DSH asks for approval before reading your phone screen; within a reading window plain reads and normal simulated actions are allowed, while opening apps and delete/clear actions are confirmed each time."
+  }
+}
