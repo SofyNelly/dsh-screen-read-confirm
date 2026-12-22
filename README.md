@@ -2,7 +2,7 @@
 
 DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一次 / 拒绝）；读屏窗口内放行纯读屏与普通模拟操作，打开应用与删除/清空类操作每次都确认；读屏开窗与模拟操作会通过手机通知栏提醒。
 
-- 版本：0.1.0
+- 版本：0.1.1
 - 许可：MIT
 - 适用：DeepSeek Harness（Cordis）`>=0.3.0-rc.2 <0.4.0-0` + DSH Go 手机操控 MCP 工具
 
@@ -44,7 +44,7 @@ dsh plugin --profile web add git+https://github.com/SofyNelly/dsh-screen-read-co
 dsh plugin --profile web add dsh-screen-read-confirm
 ```
 
-也可以在 DSH / DSH Go 的插件管理页里选择本仓库或 npm 包安装。装好后按提示重启引擎（或保存一次配置让 HMR 重载）。
+上架后也可以直接在 DSH Go 的插件市场里搜索安装。装好后按提示重启引擎（或保存一次配置让 HMR 重载）。
 
 ## 启用 / 停用
 
@@ -82,8 +82,10 @@ dsh plugin --profile web add dsh-screen-read-confirm
 1. 修改 `index.mjs` / 文档，`npm test` 全过。
 2. 更新 `package.json` 的 `version` 与 `CHANGELOG.md`。
 3. 提交并推送，打标签 `git tag vX.Y.Z && git push --tags`。
-4. npm 发布（可选）：`npm publish`。
-5. 插件市场索引指向本仓库的新版本标签即可。
+4. 首次发布前先登录官方源：`npm login --registry=https://registry.npmjs.org`，确认 `npm whoami --registry=https://registry.npmjs.org`；然后执行 `npm publish`（`package.json` 的 `publishConfig` 已固定官方 npm registry）。
+5. 打标签并推送：`git tag vX.Y.Z && git push --tags`。
+6. 上架/升级到 DSH Go 官方插件市场：向 `ccch1mneyyy/dsh-go-market` 提一个只改 `plugins/dsh-screen-read-confirm.json` 的 PR，版本号填 npm 上的精确版本；自动检查通过后合并，10–20 分钟内生效。
+7. 可选：向 `awesome-dsh-plugin/awesome-dsh-plugin` 提条目，仓库加 `dsh-plugin` 话题。
 
 ## 开发
 
