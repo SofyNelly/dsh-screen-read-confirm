@@ -1,0 +1,62 @@
+name: Publish to npm
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Check tag matches package version
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const tag = process.env.GITHUB_REF_NAME;
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          if (!/^v\d+\.\d+\.\d+$/.test(tag)) {
+            console.error(`Only stable tags vX.Y.Z are supported, got: ${tag}`);
+            process.exit(1);
+          }
+          if (tag !== `v${pkg.version}`) {
+            console.error(`Tag ${tag} does not match package.json version v${pkg.version}`);
+            process.exit(1);
+          }
+          NODE
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Test and check package contents
+        run: |
+          npm test
+          npm run pack:check
+
+      - name: Stage package on npm
+        run: npm stage publish --registry=https://registry.npmjs.org --access public
+
+      - name: Write publish summary
+        if: success()
+        run: |
+          {
+            echo "### npm 包已暂存，等待人工批准"
+            echo ""
+            echo "标签：\`${GITHUB_REF_NAME}\`"
+            echo ""
+            echo "请在 npm 的 Staged Packages 页面完成 2FA 批准："
+            echo "https://www.npmjs.com/settings/~/staged-packages"
+            echo ""
+            echo "批准后才可被安装；stage id 见本任务的 Stage package on npm 日志。"
+          } >> "$GITHUB_STEP_SUMMARY"

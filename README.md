@@ -2,7 +2,7 @@
 
 DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一次 / 拒绝）；读屏窗口内放行纯读屏与普通模拟操作，打开应用与删除/清空类操作每次都确认；读屏开窗与模拟操作会通过手机通知栏提醒。
 
-- 版本：0.1.2
+- 版本：0.1.3
 - 许可：MIT
 - 适用：DeepSeek Harness（Cordis）`>=0.3.0-rc.2 <0.4.0-0` + DSH Go 手机操控 MCP 工具
 
@@ -79,13 +79,19 @@ dsh plugin --profile web add dsh-screen-read-confirm
 
 ## 更新与发布（维护者）
 
-1. 修改 `index.mjs` / 文档，`npm test` 全过。
-2. 更新 `package.json` 的 `version` 与 `CHANGELOG.md`。
-3. 提交并推送，打标签 `git tag vX.Y.Z && git push --tags`。
-4. 首次发布前先登录官方源：`npm login --registry=https://registry.npmjs.org`，确认 `npm whoami --registry=https://registry.npmjs.org`；然后执行 `npm publish`（`package.json` 的 `publishConfig` 已固定官方 npm registry）。
-5. 打标签并推送：`git tag vX.Y.Z && git push --tags`。
-6. 上架/升级到 DSH Go 官方插件市场：向 `ccch1mneyyy/dsh-go-market` 提一个只改 `plugins/dsh-screen-read-confirm.json` 的 PR，版本号填 npm 上的精确版本；自动检查通过后合并，10–20 分钟内生效。
-7. 可选：向 `awesome-dsh-plugin/awesome-dsh-plugin` 提条目，仓库加 `dsh-plugin` 话题。
+发布通过 GitHub Actions + npm Trusted Publishing（OIDC）完成，不需要在本机保存 npm token。
+
+首次启用（只需一次）：在 npm 包设置 → Trusted Publisher 添加 GitHub Actions 连接：User `SofyNelly`、Repository `dsh-screen-read-confirm`、Workflow filename `release.yml`；Allowed actions 只勾选 `npm stage publish`。配置后须在 2 天内完成一次成功发布以激活。
+
+1. 同步并修改代码、文档：`git pull --rebase`，改 `index.mjs` / 文档。
+2. 更新 `package.json` 的 `version` 与 `CHANGELOG.md`，运行 `npm test` 和 `npm run pack:check`。
+3. 提交并推送，再打与 `package.json` 完全一致的标签：`git push origin main && git tag vX.Y.Z && git push origin vX.Y.Z`。
+4. 标签推送后，`.github/workflows/release.yml` 会验证标签与版本一致、运行测试，并通过 OIDC 执行 `npm stage publish`。
+5. 在任意能完成 npm 2FA 的设备上打开 https://www.npmjs.com/settings/~/staged-packages 批准该版本；批准后版本才正式可安装。用 `npm view dsh-screen-read-confirm@X.Y.Z` 确认。
+6. 官方市场：首次上架向 `ccch1mneyyy/dsh-go-market` 提一个只改 `plugins/dsh-screen-read-confirm.json` 的 PR；已有条目后，`Watch npm upgrades` 会自动提版本更新 PR（可能有延迟），急用可手动更新该文件里的 `version`。
+7. 可选：向 `awesome-dsh-plugin/awesome-dsh-plugin` 提条目；仓库需有 `dsh-plugin` 话题且创建满 1 天。
+
+多设备协作：GitHub 是唯一代码源；切换设备前先 push，另一端先 `git pull --rebase`；不要同步 `.dsh`、`node_modules` 或 `.npmrc`，每台设备各自登录 GitHub / npm。安装验证用 `dsh plugin --profile web add dsh-screen-read-confirm@X.Y.Z`。
 
 ## 开发
 

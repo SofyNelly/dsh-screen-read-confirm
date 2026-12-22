@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.1.3 (2026-12-22)
+
+- 发布流程：新增 `.github/workflows/release.yml`，标签推送后自动测试并通过 npm Trusted Publishing（OIDC）暂存发布，等待维护者 2FA 批准。
+- 文档：README 更新多设备协作与发布步骤。
+
 ## 0.1.2 (2026-12-22)
 
 - 发布准备：`package.json` 的 `publishConfig` 固定 npm 官方 registry；README 修正版本号与上架、发布说明。
