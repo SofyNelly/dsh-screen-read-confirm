@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.1.5 (2026-12-23)
+
+- 授权卡标题里的命令名改为显示中文译名（如 `mcp__phone__screen` →「读取屏幕」），未知工具保持原名；`approval/asked` 审计事件仍记录原始工具名。
+
 ## 0.1.4 (2026-12-23)
 
 - 插件页显示中文名「读屏授权确认」：新增 `locale/zh.json` / `locale/en.json`（`meta.title`、`meta.description`），并在 `exports`、`files` 中带上 `locale/*.json`。

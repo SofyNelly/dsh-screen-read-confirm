@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, looksDestructive, makeNotifier, operationOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
+import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, makeNotifier, operationOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
 
 const allow = async () => ({ kind: 'allow' })
 const agent = (id) => ({ id })
@@ -514,6 +514,7 @@ test('热插拔：enabled:false 时不注册监听，dispose 时中止在途通�
   apply({ on(name, fn) { disabledHandlers[name] = fn } }, { enabled: false })
   assert.equal(disabledHandlers['tools/pre-execute'], undefined)
   assert.equal(disabledHandlers['tools/result'], undefined)
+  assert.equal(disabledHandlers['approval/request'], undefined)
 
   const handlers = {}
   let aborted = false
@@ -546,6 +547,35 @@ test('sourceLabel 给各读屏来源可读名称', () => {
   assert.equal(sourceLabel('video_index:live_capture'), '屏幕采集（video_index）')
   assert.equal(sourceLabel('video_index:capture_start'), '截屏采集（video_index）')
   assert.equal(sourceLabel('other'), 'other')
+})
+
+test('审批卡命令名显示中文译名：approval/request 前置改写 toolName', async () => {
+  assert.equal(TOOL_LABELS['mcp__phone__screen'], '读取屏幕')
+  const req = { toolName: 'mcp__phone__open', callId: 'c1', reason: 'x' }
+  assert.equal(localizeApproval(req), req)
+  assert.equal(req.toolName, '打开应用或链接')
+  const unknown = { toolName: 'mcp__phone__whatever' }
+  localizeApproval(unknown)
+  assert.equal(unknown.toolName, 'mcp__phone__whatever')
+  assert.equal(localizeApproval(null), null)
+
+  const handlers = {}
+  const options = {}
+  apply({ on(name, fn, opts) { handlers[name] = fn; options[name] = opts } })
+  assert.equal(typeof handlers['approval/request'], 'function')
+  assert.equal(options['approval/request']?.prepend, true)
+
+  let nextCalled = false
+  let seenFromNext
+  const request = { toolName: 'mcp__phone__tap', callId: 'c2' }
+  const outcome = await handlers['approval/request'](request, () => {
+    nextCalled = true
+    seenFromNext = request.toolName
+    return Promise.resolve('allowed-once')
+  })
+  assert.equal(outcome, 'allowed-once')
+  assert.equal(nextCalled, true)
+  assert.equal(seenFromNext, '点按屏幕元素')
 })
 
 test('通知里优先显示会话标题，没有标题或服务不可用时退回会话编号', async () => {

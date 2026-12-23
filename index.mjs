@@ -327,6 +327,38 @@ export function screenReadAsk(toolName, kind = 'read') {
   }
 }
 
+/** 审批卡里的命令中文译名：让标题显示「读取屏幕」等，而不是 mcp__phone__screen。 */
+export const TOOL_LABELS = {
+  'mcp__phone__screen': '读取屏幕',
+  'mcp__phone__collect': '滚动收集屏幕内容',
+  'mcp__phone__run': '运行手机操作步骤',
+  'mcp__phone__tap': '点按屏幕元素',
+  'mcp__phone__tap_xy': '屏幕坐标操作',
+  'mcp__phone__scroll': '滚动屏幕',
+  'mcp__phone__type': '输入文字',
+  'mcp__phone__key': '按手机按键',
+  'mcp__phone__open': '打开应用或链接',
+  'mcp__phone__apps': '列出手机应用',
+  'mcp__phone__notify': '发送手机通知',
+  'mcp__phone__handoff': '交回手机操作',
+  'mcp__phone__intent': '发送系统意图',
+  'mcp__phone__clipboard': '读写剪贴板',
+  'mcp__phone__calendar_list': '读取日历',
+  'mcp__phone__diagnostics': '读取本机诊断',
+  'mcp__phone__android_shell': '执行 Android Shell 命令',
+  sense_now: '持续读屏',
+  video_index: '视频与屏幕索引',
+}
+
+/** 在审批请求进入界面之前，把工具名就地换成中文译名；未知工具保持原名。 */
+export function localizeApproval(request) {
+  if (request === null || typeof request !== 'object') return request
+  if (typeof request.toolName !== 'string') return request
+  const label = TOOL_LABELS[request.toolName]
+  if (label) request.toolName = label
+  return request
+}
+
 function sessionKey(exec) {
   return stringOf(exec?.agent?.id) ?? 'anonymous'
 }
@@ -505,5 +537,10 @@ export function apply(ctx, config = {}) {
   const gate = createGate({ notify })
   ctx.on('tools/pre-execute', (exec, next) => gate.preExecute(exec, next))
   ctx.on('tools/result', (exec, result) => gate.onResult(exec, result))
+  // 审批卡标题用 request.toolName：在请求送到 DSH Go 等界面之前换成中文译名。
+  ctx.on('approval/request', (request, next) => {
+    localizeApproval(request)
+    return next()
+  }, { prepend: true })
   ctx.on('dispose', () => notify.dispose())
 }
