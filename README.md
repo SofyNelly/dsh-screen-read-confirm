@@ -92,7 +92,7 @@ dsh plugin --profile web add dsh-screen-read-confirm
 6. 官方市场：首次上架向 `ccch1mneyyy/dsh-go-market` 提一个只改 `plugins/dsh-screen-read-confirm.json` 的 PR；已有条目后，`Watch npm upgrades` 会自动提版本更新 PR（可能有延迟），急用可手动更新该文件里的 `version`。
 7. 可选：向 `awesome-dsh-plugin/awesome-dsh-plugin` 提条目；仓库需有 `dsh-plugin` 话题且创建满 1 天。
 
-多设备协作：GitHub 是唯一代码源；切换设备前先 push，另一端先 `git pull --rebase`；不要同步 `.dsh`、`node_modules` 或 `.npmrc`，每台设备各自登录 GitHub / npm。安装验证用 `dsh plugin --profile web add dsh-screen-read-confirm@X.Y.Z`。
+多设备协作：平板是主设备（主要改代码、推送与 npm 2FA 审批），手机是辅助设备（协助改代码、推送与安装验证）。GitHub 是唯一代码源，npm 是唯一安装源；切换设备前先 push，另一端先 `git pull --rebase`；不要同步 `.dsh`、`node_modules` 或 `.npmrc`，每台设备各自登录 GitHub / npm。完整流程与当前状态快照见 [`docs/跨设备协作.md`](docs/跨设备协作.md)。
 
 ## 开发
 
@@ -101,7 +101,7 @@ npm test          # 单元测试（node --test）
 npm run pack:check  # 查看 npm 包会包含哪些文件
 ```
 
-目录：`index.mjs` 插件入口，`cordis.patch.yml` 组合包补丁，`test.mjs` 单测，`docs/全流程逻辑.md` 详细逻辑。
+目录：`index.mjs` 插件入口，`cordis.patch.yml` 组合包补丁，`test.mjs` 单测，`docs/全流程逻辑.md` 详细逻辑，`docs/跨设备协作.md` 多设备协作与发布状态。
 
 ## 许可
 
