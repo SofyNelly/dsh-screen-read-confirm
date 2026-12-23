@@ -302,8 +302,8 @@ export function screenReadAsk(toolName, kind = 'read') {
       kind: 'ask',
       reason: `Opening an app or link through "${toolName}" requires explicit user approval first.`,
       displayReason: {
-        zh: 'DSH 请求打开应用或链接，确认后才继续',
-        en: 'DSH wants to open an app or link — allow it to continue?',
+        zh: '请授权：打开应用或链接',
+        en: 'Please authorize: open an app or link',
       },
     }
   }
@@ -312,8 +312,8 @@ export function screenReadAsk(toolName, kind = 'read') {
       kind: 'ask',
       reason: `Performing a potentially destructive action through "${toolName}" requires explicit user approval first.`,
       displayReason: {
-        zh: 'DSH 请求执行删除/清空类操作，确认后才继续',
-        en: 'DSH wants to perform a potentially destructive action — allow it to continue?',
+        zh: '请授权：删除或清空',
+        en: 'Please authorize: delete or clear',
       },
     }
   }
@@ -321,8 +321,8 @@ export function screenReadAsk(toolName, kind = 'read') {
     kind: 'ask',
     reason: `Reading the screen through "${toolName}" requires explicit user approval first.`,
     displayReason: {
-      zh: 'DSH 请求读取屏幕画面，确认后才继续',
-      en: 'DSH wants to read the screen — allow it to continue?',
+      zh: '请授权：读取屏幕',
+      en: 'Please authorize: read the screen',
     },
   }
 }

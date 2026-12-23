@@ -122,18 +122,20 @@ test('ask 决策带有中英文提示，供授权卡显示', () => {
   const decision = screenReadAsk('mcp__phone__screen')
   assert.equal(decision.kind, 'ask')
   assert.match(decision.reason, /mcp__phone__screen/)
-  assert.equal(typeof decision.displayReason.zh, 'string')
-  assert.equal(typeof decision.displayReason.en, 'string')
+  assert.equal(decision.displayReason.zh, '请授权：读取屏幕')
+  assert.equal(decision.displayReason.en, 'Please authorize: read the screen')
 
   const openDecision = screenReadAsk('mcp__phone__open', 'open')
   assert.equal(openDecision.kind, 'ask')
   assert.match(openDecision.reason, /mcp__phone__open/)
-  assert.match(openDecision.displayReason.zh, /打开应用/)
+  assert.equal(openDecision.displayReason.zh, '请授权：打开应用或链接')
+  assert.equal(openDecision.displayReason.en, 'Please authorize: open an app or link')
 
   const destructiveDecision = screenReadAsk('mcp__phone__tap', 'destructive')
   assert.equal(destructiveDecision.kind, 'ask')
   assert.match(destructiveDecision.reason, /mcp__phone__tap/)
-  assert.match(destructiveDecision.displayReason.zh, /删除\/清空/)
+  assert.equal(destructiveDecision.displayReason.zh, '请授权：删除或清空')
+  assert.equal(destructiveDecision.displayReason.en, 'Please authorize: delete or clear')
 })
 
 test('未授权时读屏必须 ask；下游拒绝/取消不被覆盖；非读屏工具直接放过', async () => {
@@ -232,7 +234,7 @@ test('窗口内删除/清空类操作仍需每次确认，允许后不额外通�
   const deleteTap = { on: { text: '删除' } }
   const asked = await call(gate, 'mcp__phone__tap', deleteTap)
   assert.equal(asked.kind, 'ask')
-  assert.match(asked.displayReason.zh, /删除\/清空/)
+  assert.equal(asked.displayReason.zh, '请授权：删除或清空')
   succeed(gate, 'mcp__phone__tap', deleteTap)
   assert.equal(sent.length, 1) // 已弹卡确认过，执行成功不再额外通知
   // 确认过也不免掉下一次删除操作
@@ -240,7 +242,7 @@ test('窗口内删除/清空类操作仍需每次确认，允许后不额外通�
 
   const deleteKey = await call(gate, 'mcp__phone__key', { key: 'backspace' })
   assert.equal(deleteKey.kind, 'ask')
-  assert.match(deleteKey.displayReason.zh, /删除\/清空/)
+  assert.equal(deleteKey.displayReason.zh, '请授权：删除或清空')
 
   const runDelete = { steps: [{ do: 'tap', on: { text: '清空' } }, { do: 'read' }] }
   assert.equal((await call(gate, 'mcp__phone__run', runDelete)).kind, 'ask')
@@ -280,7 +282,7 @@ test('删除操作引出确认对话框：确定/坐标/无关键词的 id 点�
   assert.equal((await call(gate, 'mcp__phone__tap_xy', { x: 1, y: 2 })).kind, 'ask')
   const byIdConfirm = await call(gate, 'mcp__phone__tap', { screen: 's131', id: 7 })
   assert.equal(byIdConfirm.kind, 'ask')
-  assert.match(byIdConfirm.displayReason.zh, /删除\/清空/)
+  assert.equal(byIdConfirm.displayReason.zh, '请授权：删除或清空')
   // run 里包含对话框「确定」步骤也要确认
   assert.equal((await call(gate, 'mcp__phone__run', { steps: [{ do: 'tap', on: { text: '确定' } }, { do: 'read' }] })).kind, 'ask')
   // 点「取消」（按文案或按快照 id）放行，仍是模拟操作
