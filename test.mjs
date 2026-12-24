@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, makeNotifier, operationOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, Config, DEFAULT_FEATURES, resolveFeatures, windowMinutesOf, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
+import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, makeNotifier, operationOf, simulateActionsOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, Config, DEFAULT_FEATURES, SIMULATE_FEATURE_KEYS, resolveFeatures, windowMinutesOf, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
 
 const allow = async () => ({ kind: 'allow' })
 const agent = (id) => ({ id })
@@ -621,16 +621,23 @@ test('设置页 Config schema：字段齐全、默认值沿用 0.1.5，非法窗
   const schema = Config.toJSON()
   const root = schema.refs[schema.uid]
   assert.deepEqual(Object.keys(root.dict), [
-    'enabled', 'gateRead', 'gateSimulate', 'gateOpen', 'gateDestructive',
-    'autoWindow', 'windowMinutes', 'notify', 'localizeTitles',
+    'enabled', 'gateRead', 'autoWindow',
+    'simulateTap', 'simulateLongPress', 'simulateTapXY', 'simulateSwipe', 'simulateScroll', 'simulateType', 'simulateKey',
+    'gateOpen', 'gateDestructive', 'windowMinutes', 'notify', 'localizeTitles',
   ])
   assert.deepEqual(Config({}), {
     enabled: true,
     gateRead: true,
-    gateSimulate: true,
+    autoWindow: true,
+    simulateTap: true,
+    simulateLongPress: true,
+    simulateTapXY: true,
+    simulateSwipe: true,
+    simulateScroll: true,
+    simulateType: true,
+    simulateKey: true,
     gateOpen: true,
     gateDestructive: true,
-    autoWindow: true,
     windowMinutes: 15,
     notify: true,
     localizeTitles: true,
@@ -638,6 +645,9 @@ test('设置页 Config schema：字段齐全、默认值沿用 0.1.5，非法窗
   assert.deepEqual(resolveFeatures({}), DEFAULT_FEATURES)
   assert.equal(resolveFeatures({ gateOpen: false }).gateOpen, false)
   assert.equal(resolveFeatures({ gateOpen: false }).gateRead, true)
+  const legacyOff = resolveFeatures({ gateSimulate: false })
+  for (const key of SIMULATE_FEATURE_KEYS) assert.equal(legacyOff[key], false, key)
+  assert.equal(resolveFeatures({ gateSimulate: false, simulateTap: true }).simulateTap, true)
   assert.equal(windowMinutesOf({}), 15)
   assert.equal(windowMinutesOf({ windowMinutes: 30 }), 30)
   assert.equal(windowMinutesOf({ windowMinutes: 0 }), 15)
@@ -664,6 +674,39 @@ test('功能开关解耦：可分别关闭读屏、模拟、打开、删除门�
   assert.equal((await call(noSimulate, 'mcp__phone__screen')).kind, 'ask')
 })
 
+test('普通模拟动作逐项解耦：每个动作可单独关闭，关闭的动作用真实结果也不开窗', async () => {
+  assert.deepEqual(simulateActionsOf('mcp__phone__tap', {}), ['simulateTap'])
+  assert.deepEqual(simulateActionsOf('mcp__phone__tap', { long: true }), ['simulateLongPress'])
+  assert.deepEqual(simulateActionsOf('mcp__phone__tap_xy', { action: 'swipe' }), ['simulateSwipe'])
+  assert.deepEqual(simulateActionsOf('mcp__phone__tap_xy', { x: 1 }), ['simulateTapXY'])
+  assert.deepEqual(simulateActionsOf('mcp__phone__run', { steps: [{ do: 'tap' }, { do: 'scroll' }] }).sort(), ['simulateScroll', 'simulateTap'])
+
+  const noTap = createGate({ features: { simulateTap: false } })
+  assert.deepEqual(await call(noTap, 'mcp__phone__tap'), { kind: 'allow' })
+  assert.equal((await call(noTap, 'mcp__phone__tap', { long: true })).kind, 'ask')
+  assert.equal((await call(noTap, 'mcp__phone__scroll')).kind, 'ask')
+  succeed(noTap, 'mcp__phone__tap')
+  assert.equal((await call(noTap, 'mcp__phone__screen')).kind, 'ask')
+
+  const noScroll = createGate({ features: { simulateScroll: false } })
+  assert.deepEqual(await call(noScroll, 'mcp__phone__scroll', { direction: 'down' }), { kind: 'allow' })
+  assert.equal((await call(noScroll, 'mcp__phone__tap')).kind, 'ask')
+
+  const noSwipe = createGate({ features: { simulateSwipe: false } })
+  assert.deepEqual(await call(noSwipe, 'mcp__phone__tap_xy', { action: 'swipe' }), { kind: 'allow' })
+  assert.equal((await call(noSwipe, 'mcp__phone__tap_xy', { x: 1 })).kind, 'ask')
+
+  const noType = createGate({ features: { simulateType: false } })
+  assert.deepEqual(await call(noType, 'mcp__phone__type', { text: 'hello' }), { kind: 'allow' })
+  const noKey = createGate({ features: { simulateKey: false } })
+  assert.deepEqual(await call(noKey, 'mcp__phone__key', { key: 'back' }), { kind: 'allow' })
+
+  const mixed = createGate({ features: { simulateTap: false } })
+  assert.equal((await call(mixed, 'mcp__phone__run', { steps: [{ do: 'tap' }, { do: 'scroll' }] })).kind, 'ask')
+  const none = createGate({ features: { simulateTap: false, simulateScroll: false } })
+  assert.deepEqual(await call(none, 'mcp__phone__run', { steps: [{ do: 'tap' }, { do: 'scroll' }] }), { kind: 'allow' })
+})
+
 test('读屏窗口与通知开关：autoWindow=false 不开窗，notify=false 静默但窗口仍生效', async () => {
   const quiet = []
   const noWindow = createGate({ features: { autoWindow: false }, notify: (info) => quiet.push(info) })
@@ -671,6 +714,7 @@ test('读屏窗口与通知开关：autoWindow=false 不开窗，notify=false �
   succeed(noWindow, 'mcp__phone__screen')
   assert.equal(quiet.length, 0)
   assert.equal((await call(noWindow, 'mcp__phone__screen')).kind, 'ask')
+  assert.equal((await call(noWindow, 'mcp__phone__tap')).kind, 'ask')
 
   const silent = []
   const noNotify = createGate({ features: { notify: false }, notify: (info) => silent.push(info) })

@@ -30,13 +30,30 @@ export const IDLE_TIMEOUT_MS = 15 * 60 * 1000
 /** 读屏窗口默认空闲分钟数。 */
 export const DEFAULT_WINDOW_MINUTES = 15
 
+/** 普通模拟动作的独立开关：读屏窗口内自动放行，窗口外确认；关闭则本插件不拦截该动作。 */
+export const SIMULATE_FEATURE_KEYS = Object.freeze([
+  'simulateTap',      // 点按
+  'simulateLongPress', // 长按
+  'simulateTapXY',    // 坐标点按
+  'simulateSwipe',    // 滑动
+  'simulateScroll',   // 滚动
+  'simulateType',     // 文字输入
+  'simulateKey',      // 按键
+])
+
 /** 功能开关默认值：全部沿用 0.1.5 的行为。 */
 export const DEFAULT_FEATURES = Object.freeze({
   gateRead: true,
-  gateSimulate: true,
   gateOpen: true,
   gateDestructive: true,
   autoWindow: true,
+  simulateTap: true,
+  simulateLongPress: true,
+  simulateTapXY: true,
+  simulateSwipe: true,
+  simulateScroll: true,
+  simulateType: true,
+  simulateKey: true,
   notify: true,
   localizeTitles: true,
 })
@@ -45,24 +62,38 @@ export const DEFAULT_FEATURES = Object.freeze({
 export const Config = Schema.object({
   enabled: Schema.boolean().default(true).description({ zh: '启用读屏授权确认', en: 'Enable screen-read confirmation' }),
   gateRead: Schema.boolean().default(true).description({ zh: '读屏前确认：读取屏幕需要授权', en: 'Require approval before screen reads' }),
-  gateSimulate: Schema.boolean().default(true).description({ zh: '模拟操作确认：无读屏窗口时，点按 / 滚动 / 输入 / 按键前授权', en: 'Require approval for simulated actions outside a read window' }),
+  autoWindow: Schema.boolean().default(true).description({ zh: '读屏窗口：读屏放行后开启，窗口内放行已启用的普通模拟动作；关闭后这些动作每次都要确认', en: 'Read window: opens after a read and auto-allows enabled simulated actions inside; when off, they require approval every time' }),
+  simulateTap: Schema.boolean().default(true).description({ zh: '点按确认：窗口内自动放行，窗口外需授权；关闭则不拦截点按', en: 'Tap approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
+  simulateLongPress: Schema.boolean().default(true).description({ zh: '长按确认：窗口内自动放行，窗口外需授权；关闭则不拦截长按', en: 'Long-press approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
+  simulateTapXY: Schema.boolean().default(true).description({ zh: '坐标点按确认：窗口内自动放行，窗口外需授权；关闭则不拦截坐标点按', en: 'Coordinate tap approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
+  simulateSwipe: Schema.boolean().default(true).description({ zh: '滑动确认：窗口内自动放行，窗口外需授权；关闭则不拦截滑动', en: 'Swipe approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
+  simulateScroll: Schema.boolean().default(true).description({ zh: '滚动确认：窗口内自动放行，窗口外需授权；关闭则不拦截滚动', en: 'Scroll approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
+  simulateType: Schema.boolean().default(true).description({ zh: '文字输入确认：窗口内自动放行，窗口外需授权；关闭则不拦截文字输入', en: 'Text-input approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
+  simulateKey: Schema.boolean().default(true).description({ zh: '按键确认：窗口内自动放行，窗口外需授权；关闭则不拦截按键', en: 'Key approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
   gateOpen: Schema.boolean().default(true).description({ zh: '打开应用或链接前确认', en: 'Require approval before opening apps or links' }),
   gateDestructive: Schema.boolean().default(true).description({ zh: '删除或清空前确认', en: 'Require approval before delete or clear actions' }),
-  autoWindow: Schema.boolean().default(true).description({ zh: '读屏窗口：放行之后的读屏与普通模拟操作，空闲后失效', en: 'Allow plain reads and normal simulated actions inside a read window' }),
   windowMinutes: Schema.number().min(1).max(1440).default(DEFAULT_WINDOW_MINUTES).description({ zh: '读屏窗口空闲时长（分钟，1–1440）', en: 'Read window idle timeout (minutes, 1–1440)' }),
   notify: Schema.boolean().default(true).description({ zh: '发送手机通知，提醒新开窗与模拟操作', en: 'Send phone notifications for read windows and simulated actions' }),
   localizeTitles: Schema.boolean().default(true).description({ zh: '审批卡标题显示中文工具译名', en: 'Show Chinese tool names in approval titles' }),
 })
 
-/** 兼容未在 profile 中显式配置的新字段：缺省一律保持开启。 */
+/** 兼容未在 profile 中显式配置的新字段：缺省保持开启；旧预览的 gateSimulate:false 映射为各动作关闭。 */
 export function resolveFeatures(config = {}) {
   const input = config && typeof config === 'object' ? config : {}
+  const legacySimulateOff = input.gateSimulate === false
+  const simulate = (key) => input[key] === true || (input[key] !== false && !legacySimulateOff)
   return {
     gateRead: input.gateRead !== false,
-    gateSimulate: input.gateSimulate !== false,
     gateOpen: input.gateOpen !== false,
     gateDestructive: input.gateDestructive !== false,
     autoWindow: input.autoWindow !== false,
+    simulateTap: simulate('simulateTap'),
+    simulateLongPress: simulate('simulateLongPress'),
+    simulateTapXY: simulate('simulateTapXY'),
+    simulateSwipe: simulate('simulateSwipe'),
+    simulateScroll: simulate('simulateScroll'),
+    simulateType: simulate('simulateType'),
+    simulateKey: simulate('simulateKey'),
     notify: input.notify !== false,
     localizeTitles: input.localizeTitles !== false,
   }
@@ -79,10 +110,14 @@ function timeoutMsOf(config = {}) {
   return windowMinutesOf(config) * 60 * 1000
 }
 
-function isGatedOperation(features, kind) {
+function simulateGateEnabled(features, simulateKeys) {
+  return simulateKeys.length === 0 || simulateKeys.some((key) => features[key] === true)
+}
+
+function isGatedOperation(features, kind, simulateKeys = []) {
   switch (kind) {
     case 'read': return features.gateRead
-    case 'simulate': return features.gateSimulate
+    case 'simulate': return simulateGateEnabled(features, simulateKeys)
     case 'open': return features.gateOpen
     case 'destructive': return features.gateDestructive
     default: return false
@@ -358,6 +393,37 @@ export function operationOf(toolName, args = {}, state = {}) {
   return { kind: 'read', label: '读取屏幕' }
 }
 
+/** 把一次普通模拟调用映射到可单独配置的动作开关；供 run 多步操作逐项判断。 */
+export function simulateActionsOf(toolName, args = {}) {
+  if (typeof toolName !== 'string') return []
+  if (toolName === 'mcp__phone__tap') return [args?.long ? 'simulateLongPress' : 'simulateTap']
+  if (toolName === 'mcp__phone__tap_xy') {
+    const action = actionOf(args)
+    return [action === 'swipe' ? 'simulateSwipe' : action === 'long' ? 'simulateLongPress' : 'simulateTapXY']
+  }
+  if (toolName === 'mcp__phone__scroll') return ['simulateScroll']
+  if (toolName === 'mcp__phone__type') return ['simulateType']
+  if (toolName === 'mcp__phone__key') return ['simulateKey']
+  if (toolName === 'mcp__phone__run') {
+    const keys = new Set()
+    const steps = Array.isArray(args?.steps) ? args.steps : []
+    for (const step of steps) {
+      const action = typeof step?.do === 'string' ? step.do : undefined
+      if (action === 'tap') keys.add(step?.long ? 'simulateLongPress' : 'simulateTap')
+      else if (action === 'long') keys.add('simulateLongPress')
+      else if (action === 'tap_xy') {
+        const inner = actionOf(step)
+        keys.add(inner === 'swipe' ? 'simulateSwipe' : inner === 'long' ? 'simulateLongPress' : 'simulateTapXY')
+      } else if (action === 'swipe') keys.add('simulateSwipe')
+      else if (action === 'scroll') keys.add('simulateScroll')
+      else if (action === 'type') keys.add('simulateType')
+      else if (action === 'key') keys.add('simulateKey')
+    }
+    return [...keys]
+  }
+  return []
+}
+
 /** 为一次读屏工具调用生成 ask 决策（按操作类型给出不同文案）。 */
 export function screenReadAsk(toolName, kind = 'read') {
   if (kind === 'open') {
@@ -451,7 +517,8 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
     const time = now()
     if (state.pendingDestructive && time - state.pendingDestructive.at >= timeoutMs) state.pendingDestructive = null
     const operation = operationOf(exec.name, exec.arguments, state)
-    if (!isGatedOperation(flags, operation.kind)) return next()
+    const simulateKeys = operation.kind === 'simulate' ? simulateActionsOf(exec.name, exec.arguments) : []
+    if (!isGatedOperation(flags, operation.kind, simulateKeys)) return next()
 
     const active = state.window
     const windowOpen = Boolean(flags.autoWindow && active && active.source === source && time - active.lastActivity < timeoutMs)
@@ -476,6 +543,7 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
     const time = now()
     if (state.pendingDestructive && time - state.pendingDestructive.at >= timeoutMs) state.pendingDestructive = null
     const operation = operationOf(exec?.name, exec?.arguments, state)
+    const simulateKeys = operation.kind === 'simulate' ? simulateActionsOf(exec.name, exec.arguments) : []
 
     // 用最新结果里的屏幕快照更新 [编号]→元素映射；删除操作引出确认对话框时记下待确认状态。
     const parsed = parseScreenText(resultText(result))
@@ -493,7 +561,7 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
       const explicit = stringOf(exec.arguments?.source)?.toLowerCase()
       if (explicit) state.senseNowSource = explicit
     }
-    if (!isGatedOperation(flags, operation.kind) || !flags.autoWindow) return
+    if (!isGatedOperation(flags, operation.kind, simulateKeys) || !flags.autoWindow) return
     const active = state.window
     const wasActive = active && active.source === source && time - active.lastActivity < timeoutMs
     state.window = { source, lastActivity: time }

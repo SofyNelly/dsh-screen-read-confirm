@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Screen-read confirmation",
-    "description": "DSH asks for approval before reading your phone screen; within a reading window plain reads and normal simulated actions are allowed, while opening apps and delete/clear actions are confirmed each time. Feature switches let you adjust confirmations, the reading window, notifications, and localized titles in plugin settings."
+    "description": "Shows an approval card before DSH reads your phone screen. Inside a read window, enabled simulated actions are allowed; tap, long-press, coordinate tap, swipe, scroll, text input and key presses can each be configured separately. Opening apps and delete/clear actions require approval every time."
   }
 }

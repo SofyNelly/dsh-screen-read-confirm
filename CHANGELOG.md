@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.1.6-preview.1 (2026-12-24)
+
+未发布的本地可操作预览。
+
+- 合并「模拟操作确认」与「读屏窗口」：`autoWindow` 控制窗口内的自动放行；关闭窗口后，已启用的普通模拟动作每次确认。
+- 普通模拟动作逐项解耦：新增 `simulateTap`、`simulateLongPress`、`simulateTapXY`、`simulateSwipe`、`simulateScroll`、`simulateType`、`simulateKey` 七个独立开关，默认全部开启；`run` 按其动作集合判断。
+- 关闭某项模拟动作后，本插件不拦截该动作，且不为它的成功结果开窗、续窗或发通知；旧预览的 `gateSimulate: false` 兼容迁移为七类关闭。
+- 同步更新设置页简介、README 与逻辑文档；测试增至 27 项并全部通过。
+
 ## 0.1.6-preview.0 (2026-12-24)
 
 未发布的本地可操作预览。
