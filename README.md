@@ -1,8 +1,8 @@
 # dsh-screen-read-confirm
 
-DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一次 / 拒绝）；读屏窗口内放行纯读屏与普通模拟操作，打开应用与删除/清空类操作每次都确认；读屏开窗与模拟操作会通过手机通知栏提醒。0.1.6 预览版支持按功能开关调整这些行为。
+DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一次 / 拒绝）；读屏窗口内放行纯读屏与普通模拟操作，打开应用、删除/清空与卸载类操作每次都确认；`android_shell` 命令同样纳入门禁，无法识别的命令每次确认；读屏开窗与模拟操作会通过手机通知栏提醒。0.1.6 预览版支持按功能开关调整这些行为。
 
-- 版本：0.1.6-preview.2
+- 版本：0.1.6-preview.3
 - 显示名：读屏授权确认（`locale/zh.json` 的 `meta.title`；英文名 `Screen-read confirmation`）
 - 许可：MIT
 - 适用：DeepSeek Harness（Cordis）`>=0.3.0-rc.2 <0.4.0-0` + DSH Go 手机操控 MCP 工具
@@ -13,13 +13,15 @@ DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一
 
 - 会话内没有有效的「读屏窗口」时，任何读屏调用先返回 `ask`，由 DSH 审批服务弹授权卡。
 - 读屏窗口（同一来源、空闲 15 分钟滑动过期）内：
-  - 纯读屏（`screen`/`collect`/`sense_now`/`video_index` 读屏 action 等）→ 放行，不重复弹卡、不重复通知；
-  - 普通模拟操作（`tap`/`tap_xy`/`scroll`/`type`/`key` 等）→ 放行，每次成功后通知栏提醒一次；
-  - 打开应用/链接（`open`，或 `run` 含 `do: 'open'`）→ 每次都要确认；
-  - 删除/清空类操作（关键词、删除键、`⚠` 元素、上一屏快照按 `id` 还原、删除后确认对话框里的「确定」）→ 每次都要确认。
+  - 纯读屏（`screen`/`collect`/`sense_now`/`video_index` 读屏 action，以及 Android Shell 的 `screencap`/`uiautomator dump` 等）→ 放行，不重复弹卡、不重复通知；
+  - 普通模拟操作（`tap`/`tap_xy`/`scroll`/`type`/`key`，以及 Android Shell 的 `input …` 等）→ 放行，每次成功后通知栏提醒一次；
+  - 打开应用/链接（`open`，或 `run` / Android Shell 的打开步骤）→ 每次都要确认；
+  - 删除/清空类操作（关键词、删除键、`⚠` 元素、上一屏快照按 `id` 还原、删除后确认对话框里的「确定」）→ 每次都要确认；
+  - 卸载应用（界面「卸载」按钮，或 `android_shell` 的 `pm uninstall` / `cmd package uninstall` 等）→ 每次都要确认，文案为「请授权：卸载应用（…）」。
+- `android_shell` 整类工具纳入门禁：能识别为读屏 / 模拟 / 打开 / 卸载的命令按对应规则处理；无法识别的命令或复合命令（例如含 `rm`、`reboot`）一律每次确认（「请授权：执行 Android Shell 命令（命令摘要）」），成功后不续窗。Android Shell 归 `phone` 来源，共享手机读屏窗口。
 - 切换读屏来源（手机屏幕 / `sense_now` 各来源 / `video_index`）重新弹卡；按会话隔离。
 - 同一个 `run` 里同时有打开和删除步骤时按删除处理；有打开和普通模拟步骤时按打开处理。
-- 授权卡标题里的命令名显示为中文译名（如 `mcp__phone__screen` →「读取屏幕」、`mcp__phone__open` →「打开应用或链接」）。
+- 授权卡标题里的命令名显示为中文译名（如 `mcp__phone__screen` →「读取屏幕」、`mcp__phone__open` →「打开应用或链接」）；说明行带具体动作：读屏来源、要打开的应用名或域名（URL 只显示协议 + 域名，不带参数）、模拟的动作、卸载的应用名或包名，或 Android Shell 命令摘要。
 
 详细规则、判定表和时序见 [`docs/全流程逻辑.md`](docs/全流程逻辑.md)。
 
@@ -75,7 +77,7 @@ dsh plugin --profile web add dsh-screen-read-confirm
 | `config.simulateType` | `true` | 文字输入：同上 |
 | `config.simulateKey` | `true` | 按键：同上 |
 | `config.gateOpen` | `true` | 打开应用或链接前确认 |
-| `config.gateDestructive` | `true` | 删除或清空类操作前确认 |
+| `config.gateDestructive` | `true` | 删除、清空、卸载或未知 Android Shell 命令前确认 |
 | `config.windowMinutes` | `15` | 读屏窗口空闲时长（1–30 分钟）；超出范围或非法值回退 15 |
 | `config.notify` | `true` | 手机通知；开启时新开读屏窗口、窗口内模拟动作成功后通知；关闭后只停通知，不影响确认和窗口 |
 | `config.localizeTitles` | `true` | 审批卡标题里的工具名显示中文译名；关闭后显示原始工具名 |
@@ -91,9 +93,9 @@ dsh plugin --profile web add dsh-screen-read-confirm
 
 ## 已知局限
 
-- 删除类识别是启发式的：覆盖参数关键词、上一屏快照 `⚠` 标记与元素文字、删除键、删除后确认对话框的待确认状态；识别不了非对话框场景下的纯坐标点击（`tap_xy` 只有 x/y）、无文字/无描述图标按钮。输入框里输入含「删除/clear」等词也会保守弹卡。
+- 删除与卸载类识别是启发式的：覆盖参数关键词、上一屏快照 `⚠` 标记与元素文字、删除键、删除后确认对话框的待确认状态；识别不了非对话框场景下的纯坐标点击（`tap_xy` 只有 x/y）、无文字/无描述图标按钮（包括无文字图标的「卸载」按钮）。输入框里输入含「删除/clear」等词也会保守弹卡。
 - `sense_now` 被允许 watch 后，它后台自动唤醒/推送不经过 `pre-execute`，插件拦不住。
-- `android_shell` 的 `rm` 等命令不经过本门禁（Android 侧自身逐条原生确认）。
+- `android_shell` 的命令分类是启发式的：识别 `screencap`、`uiautomator dump`、`input …`、`am start`、`pm uninstall`、`input keyevent` 删除键等常见写法（支持 `sh -c` / `su -c` 拆内层），识别不了的一律每次确认，不会默默放行；Android 侧逐条原生确认仍然保留。
 - 通知是放行之后的提醒（模拟操作每次成功一次、新开窗一次），不是事前提问；引擎侧只看到「允许」，分不清手点「允许本次」还是自动放行。
 - 只支持带 profile 的本机引擎，远程主机或非 profile 运行不生效。
 

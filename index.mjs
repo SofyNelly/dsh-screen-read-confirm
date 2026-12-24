@@ -9,7 +9,10 @@
  *   - 模拟用户操作（点按、滑动、滚动、输入、按键）→ 直接放行，成功后通知栏提醒；
  *   - 打开应用/链接 → 仍需授权确认，每次弹卡；
  *   - 删除/清空类破坏性操作（关键词、删除键、屏幕快照里的敏感/删除元素、
- *     以及删除操作后确认对话框里的「确定」）→ 仍需授权确认，每次弹卡。
+ *     以及删除操作后确认对话框里的「确定」）→ 仍需授权确认，每次弹卡；
+ *   - 卸载应用 → 独立 uninstall 类型，界面与 android_shell 卸载命令统一每次确认；
+ *   - android_shell → 归 phone 来源：读屏/模拟/打开/卸载按各自规则，未知或复合命令
+ *     每次确认；只有读屏与模拟成功会续窗，打开/卸载/未知不续窗。
  * - 空闲 15 分钟（滑动过期）后窗口失效，下一次读屏重新弹卡；切换读屏来源重新弹卡。
  * - 读屏成功开窗或窗口内模拟用户操作时，通过手机通知栏提醒。
  */
@@ -73,7 +76,7 @@ export const Config = Schema.object({
   simulateType: Schema.boolean().default(true).description({ zh: '文字输入：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截文字输入', en: 'Text input: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept text input' }),
   simulateKey: Schema.boolean().default(true).description({ zh: '按键：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截按键', en: 'Key press: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept key presses' }),
   gateOpen: Schema.boolean().default(true).description({ zh: '打开应用或链接前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before opening apps or links: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
-  gateDestructive: Schema.boolean().default(true).description({ zh: '删除或清空前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before delete or clear: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
+  gateDestructive: Schema.boolean().default(true).description({ zh: '删除、清空、卸载或未知 Shell 命令前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before delete, clear, uninstall or an unknown shell command: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
   windowMinutes: Schema.number().min(1).max(MAX_WINDOW_MINUTES).default(DEFAULT_WINDOW_MINUTES).description({ zh: '读屏窗口空闲时长：1–30 分钟，默认 15 分钟；没有新活动超过该时长后窗口失效', en: 'Read window idle timeout: 1–30 minutes, default 15; the window expires after this long without activity' }),
   notify: Schema.boolean().default(true).description({ zh: '手机通知：开启时，新开读屏窗口或窗口内模拟动作成功后发通知；关闭时只停通知，不影响确认和窗口', en: 'Phone notifications: when on, notify when a read window opens or a simulated action succeeds inside the window; when off, only notifications stop' }),
   localizeTitles: Schema.boolean().default(true).description({ zh: '审批卡标题中文译名：开启时标题里的工具名显示中文译名；关闭时显示原始工具名', en: 'Chinese approval titles: when on, tool names in approval titles are shown in Chinese; when off, raw tool names are shown' }),
@@ -122,6 +125,8 @@ function isGatedOperation(features, kind, simulateKeys = []) {
     case 'simulate': return simulateGateEnabled(features, simulateKeys)
     case 'open': return features.gateOpen
     case 'destructive': return features.gateDestructive
+    case 'uninstall': return features.gateDestructive
+    case 'shell': return features.gateDestructive
     default: return false
   }
 }
@@ -154,6 +159,7 @@ export const SCREEN_READING_TOOLS = new Set([
   'type',     // 输入后回读屏幕
   'key',      // 按键后返回新屏幕
   'open',     // 打开应用/链接并读取屏幕
+  'android_shell', // Android Shell 命令（读屏/模拟/打开/卸载按命令分类）
 ])
 
 /** sense_now 里会返回画面或开始采集的 action（action 省略时默认 watch）。 */
@@ -169,6 +175,9 @@ const STEP_LABELS = { tap: '点按', type: '文字输入', scroll: '滚动', key
 
 /** 删除/清空类操作的关键词（中英文界面）。命中即升级为 destructive，窗口内也要确认。 */
 export const DESTRUCTIVE_TEXT = /删除|删掉|删去|清空|清除|清理全部|移除|卸载|卸装|重置|格式化|恢复出厂|抹除|抹掉|抹去|销毁|丢弃|剪切|剪下|放弃修改|放弃更改|覆盖原|移入回收站|注销|退出登录|退出账号|退登|\b(?:delete|remove|clear|erase|uninstall|reset|format|wipe|logoff|logout|discard|purge|trash|recycle|overwrite|destroy|cut)\b/i
+
+/** 卸载类操作（界面按钮与 shell 卸载命令统一归为 uninstall）。 */
+export const UNINSTALL_TEXT = /卸载|卸装|\buninstall\b/i
 
 /** 表示取消/关闭的按钮文字；删除确认对话框里点它不算破坏性操作。 */
 const CANCEL_TEXT = /取消|关闭|返回|放弃|不保存|取消操作|(?:^|[^a-z])(?:no|cancel|close|dismiss)(?:[^a-z]|$)/i
@@ -277,6 +286,11 @@ function looksCancel(...values) {
   return collectStrings(values).some((text) => CANCEL_TEXT.test(text))
 }
 
+/** 参数里是否带有「卸载」字样。 */
+export function looksUninstall(...values) {
+  return collectStrings(values).some((text) => UNINSTALL_TEXT.test(text))
+}
+
 function runStepElement(step, state) {
   const on = step?.on
   if (on && typeof on === 'object' && Number.isInteger(on.id)) return elementFromState(state, on.id, on.screen)
@@ -324,10 +338,61 @@ export function sourceLabel(source) {
   }
 }
 
+/** 常见包名 → 可读应用名；未收录的包名原样显示。 */
+export const APP_NAMES = {
+  'zte.com.cn.filer': '文件管理',
+  'zte.com.cn.alarmclock': '时钟',
+  'com.android.settings': '设置',
+  'com.android.documentsui': '文件',
+  'com.android.chrome': 'Chrome',
+  'bin.mt.plus': 'MT管理器',
+  'com.benton.izukijs': 'Izuki',
+}
+
+const PACKAGE_NAME = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/
+
+function shortDetail(text, max = 24) {
+  const value = String(text ?? '').replace(/\s+/g, ' ').trim()
+  if (!value) return ''
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value
+}
+
+function cleanElementLabel(label) {
+  const value = String(label ?? '').replace(/^(?:按钮|文本|输入框|勾选框|复选框|列表|图标|文本区域)\s*/, '').trim()
+  return value || String(label ?? '').trim()
+}
+
+/**
+ * 打开应用/链接时给授权卡说明行用的详情：
+ * app 优先可读应用名（未收录则显示原包名）；url 只显示协议+域名，解析不了显示「链接」。
+ */
+export function openDetail(args = {}) {
+  const app = stringOf(args?.app)
+  if (app) return APP_NAMES[app] ?? app
+  const url = stringOf(args?.url)
+  if (url) {
+    try {
+      const parsed = new URL(url)
+      return parsed.host ? `${parsed.protocol}//${parsed.host}` : '链接'
+    } catch {
+      return '链接'
+    }
+  }
+  return '应用或链接'
+}
+
+function openDetailFor(exec) {
+  if (exec?.name === 'mcp__phone__open') return openDetail(exec.arguments)
+  const steps = Array.isArray(exec?.arguments?.steps) ? exec.arguments.steps : []
+  const step = steps.find((item) => item?.do === 'open')
+  return step ? openDetail(step) : '应用或链接'
+}
+
 function runOperation(args, state) {
   const steps = Array.isArray(args?.steps) ? args.steps : []
   const pending = Boolean(state?.pendingDestructive)
   let hasOpen = false
+  let uninstall = false
   let destructive = false
   const labels = []
   for (const step of steps) {
@@ -337,6 +402,7 @@ function runOperation(args, state) {
     if (looksDestructive(step)) destructive = true
     if (action === 'tap' || action === 'long') {
       const element = runStepElement(step, state)
+      if ((element && looksUninstall(element.label)) || looksUninstall(step)) uninstall = true
       if (element && (element.warn || looksDestructive(element.label))) destructive = true
       if (pending) {
         const cancel = looksCancel(step) || (element ? looksCancel(element.label) : false)
@@ -347,10 +413,105 @@ function runOperation(args, state) {
     if (SIMULATE_STEPS.has(action)) labels.push(STEP_LABELS[action] ?? action)
   }
   const label = labels.length > 0 ? `多步操作（${[...new Set(labels)].join('、')}）` : '多步操作'
+  if (uninstall) return { kind: 'uninstall', label: '卸载应用' }
   if (destructive) return { kind: 'destructive', label }
   if (hasOpen) return { kind: 'open', label: '打开应用/链接' }
   if (labels.length > 0) return { kind: 'simulate', label }
   return { kind: 'read', label: '多步读取' }
+}
+
+function shellTokens(segment) {
+  return (String(segment).match(/"[^"]*"|'[^']*'|[^\s]+/g) ?? []).map((token) => token.replace(/^(['"])([\s\S]*)\1$/, '$2'))
+}
+
+function shellName(token) {
+  return String(token ?? '').split('/').pop()
+}
+
+/** 拆出 Android Shell 命令里的每条简单命令（含 sh -c / su -c 包装）。 */
+function shellCommands(command) {
+  const out = []
+  const visit = (text) => {
+    for (const part of String(text ?? '').split(/\r?\n|;|&&|\|\||\|/)) {
+      const segment = part.trim()
+      if (!segment) continue
+      const tokens = shellTokens(segment)
+      const head = shellName(tokens[0])
+      const cIndex = tokens.indexOf('-c')
+      if ((head === 'sh' || head === 'bash' || head === 'su') && cIndex > 0) {
+        visit(tokens.slice(cIndex + 1).join(' '))
+        continue
+      }
+      out.push(segment)
+    }
+  }
+  visit(command)
+  return out
+}
+
+const KEYCODE_DELETE = /^(?:keycode_)?(?:67|112|del|delete|backspace|forward_del|keycode_del|keycode_forward_del)$/i
+
+/** 对单条 shell 简单命令分类：read / simulate / open / uninstall / destructive / unknown。 */
+function classifyShellSegment(segment) {
+  const tokens = shellTokens(segment)
+  if (tokens.length === 0) return { category: 'unknown' }
+  let start = 0
+  while (start < tokens.length - 1 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[start])) start += 1
+  const command = shellName(tokens[start])
+  const rest = tokens.slice(start + 1)
+  if (command === 'screencap') return { category: 'read' }
+  if (command === 'uiautomator' && rest[0] === 'dump') return { category: 'read' }
+  if (command === 'pm' && rest[0] === 'uninstall') {
+    return { category: 'uninstall', detail: rest.slice(1).find((token) => PACKAGE_NAME.test(token)) }
+  }
+  if (command === 'cmd' && rest[0] === 'package' && rest[1] === 'uninstall') {
+    return { category: 'uninstall', detail: rest.slice(2).find((token) => PACKAGE_NAME.test(token)) }
+  }
+  if (command === 'input') {
+    const sub = rest[0]
+    if (sub === 'tap') return { category: 'simulate', action: 'simulateTap', label: '点按' }
+    if (sub === 'swipe' || sub === 'draganddrop') return { category: 'simulate', action: 'simulateSwipe', label: '滑动' }
+    if (sub === 'text') return { category: 'simulate', action: 'simulateType', label: '文字输入' }
+    if (sub === 'keyevent') {
+      const key = rest[1]
+      if (isDestructiveKey(key) || KEYCODE_DELETE.test(String(key ?? ''))) return { category: 'destructive', detail: '删除类按键' }
+      return { category: 'simulate', action: 'simulateKey', label: '按键' }
+    }
+    return { category: 'unknown' }
+  }
+  if (command === 'am' && (rest[0] === 'start' || rest[0] === 'start-activity')) {
+    const index = rest.indexOf('-n')
+    const target = index > 0 ? String(rest[index + 1] ?? '').split('/')[0] : ''
+    return { category: 'open', detail: target ? (APP_NAMES[target] ?? target) : undefined }
+  }
+  return { category: 'unknown' }
+}
+
+function shellSummary(command) {
+  const text = String(command ?? '').replace(/\s+/g, ' ').trim()
+  if (!text) return '未知命令'
+  return text.length > 60 ? `${text.slice(0, 57)}…` : text
+}
+
+/** 把 Android Shell 命令归为 读屏 / 模拟 / 打开 / 卸载 / 删除 / 未知（未知一律确认）。 */
+export function shellOperation(command) {
+  const results = shellCommands(command).map(classifyShellSegment)
+  const uninstall = results.find((result) => result.category === 'uninstall')
+  if (uninstall) return { kind: 'uninstall', label: '卸载应用', detail: uninstall.detail }
+  if (results.some((result) => result.category === 'destructive')) {
+    return { kind: 'destructive', label: '删除或清空', detail: '删除类按键' }
+  }
+  if (results.length === 0 || results.some((result) => result.category === 'unknown')) {
+    return { kind: 'shell', label: '执行 Android Shell 命令', detail: shellSummary(command) }
+  }
+  const opened = results.find((result) => result.category === 'open')
+  if (opened) return { kind: 'open', label: '打开应用/链接', detail: opened.detail }
+  const simulations = results.filter((result) => result.category === 'simulate')
+  if (simulations.length > 0) {
+    const label = `Shell 模拟：${[...new Set(simulations.map((result) => result.label))].join('、')}`
+    return { kind: 'simulate', label, detail: label }
+  }
+  return { kind: 'read', label: '读取屏幕', detail: 'Shell 截屏或界面转储' }
 }
 
 /**
@@ -367,6 +528,7 @@ export function operationOf(toolName, args = {}, state = {}) {
   }
   const tool = toolName.slice(PHONE_PREFIX.length)
   if (!SCREEN_READING_TOOLS.has(tool)) return null
+  if (tool === 'android_shell') return shellOperation(args?.command)
   if (tool === 'screen') return { kind: 'read', label: '读取屏幕' }
   if (tool === 'collect') return { kind: 'read', label: '滚动收集列表' }
   if (tool === 'open') return { kind: 'open', label: '打开应用/链接' }
@@ -374,22 +536,32 @@ export function operationOf(toolName, args = {}, state = {}) {
     const element = Number.isInteger(args?.id) ? elementFromState(state, args.id, args.screen) : undefined
     const pending = Boolean(state?.pendingDestructive)
     const cancel = looksCancel(args) || (element ? looksCancel(element.label) : false)
+    if ((element && looksUninstall(element.label)) || looksUninstall(args)) {
+      return { kind: 'uninstall', label: '卸载应用' }
+    }
     const destructive = looksDestructive(args)
       || Boolean(element && (element.warn || looksDestructive(element.label)))
       || (pending && !cancel)
-    return { kind: destructive ? 'destructive' : 'simulate', label: args?.long ? '长按' : '点按' }
+    if (!destructive) return { kind: 'simulate', label: args?.long ? '长按' : '点按' }
+    const detail = shortDetail(
+      (element && cleanElementLabel(element.label))
+      || stringOf(args?.text)
+      || stringOf(args?.on?.text)
+      || stringOf(args?.on?.desc),
+    ) || '上一步指令/动作'
+    return { kind: 'destructive', label: '删除或清空', detail }
   }
   if (tool === 'tap_xy') {
     const action = actionOf(args)
     const label = action === 'swipe' ? '滑动' : action === 'long' ? '长按' : '坐标操作'
     const destructive = looksDestructive(args) || Boolean(state?.pendingDestructive)
-    return { kind: destructive ? 'destructive' : 'simulate', label }
+    return destructive ? { kind: 'destructive', label, detail: '上一步指令/动作' } : { kind: 'simulate', label }
   }
   if (tool === 'scroll') return { kind: 'simulate', label: '滚动' }
-  if (tool === 'type') return { kind: looksDestructive(args) ? 'destructive' : 'simulate', label: '文字输入' }
+  if (tool === 'type') return looksDestructive(args) ? { kind: 'destructive', label: '文字输入', detail: '文字输入' } : { kind: 'simulate', label: '文字输入' }
   if (tool === 'key') {
     const destructive = isDestructiveKey(args?.key) || looksDestructive(args?.key)
-    return { kind: destructive ? 'destructive' : 'simulate', label: destructive ? '按键（删除类）' : '按键' }
+    return destructive ? { kind: 'destructive', label: '删除类按键', detail: '删除类按键' } : { kind: 'simulate', label: '按键' }
   }
   if (tool === 'run') return runOperation(args, state)
   return { kind: 'read', label: '读取屏幕' }
@@ -423,18 +595,58 @@ export function simulateActionsOf(toolName, args = {}) {
     }
     return [...keys]
   }
+  if (toolName === 'mcp__phone__android_shell') {
+    const keys = new Set()
+    for (const segment of shellCommands(args?.command)) {
+      const result = classifyShellSegment(segment)
+      if (result.category === 'simulate') keys.add(result.action)
+    }
+    return [...keys]
+  }
   return []
 }
 
-/** 为一次读屏工具调用生成 ask 决策（按操作类型给出不同文案）。 */
-export function screenReadAsk(toolName, kind = 'read') {
+/** 为一次读屏工具调用生成 ask 决策（按操作类型给出不同文案，可在括号里带上具体动作）。 */
+export function screenReadAsk(toolName, kind = 'read', detail = '') {
+  const suffixZh = detail ? `（${detail}）` : ''
+  const suffixEn = detail ? ` (${detail})` : ''
   if (kind === 'open') {
     return {
       kind: 'ask',
       reason: `Opening an app or link through "${toolName}" requires explicit user approval first.`,
       displayReason: {
-        zh: '请授权：打开应用或链接',
-        en: 'Please authorize: open an app or link',
+        zh: `请授权：打开应用或链接${suffixZh}`,
+        en: `Please authorize: open an app or link${suffixEn}`,
+      },
+    }
+  }
+  if (kind === 'uninstall') {
+    return {
+      kind: 'ask',
+      reason: `Uninstalling an app through "${toolName}" requires explicit user approval first.`,
+      displayReason: {
+        zh: `请授权：卸载应用${suffixZh}`,
+        en: `Please authorize: uninstall an app${suffixEn}`,
+      },
+    }
+  }
+  if (kind === 'shell') {
+    return {
+      kind: 'ask',
+      reason: `Running an Android shell command through "${toolName}" requires explicit user approval first.`,
+      displayReason: {
+        zh: `请授权：执行 Android Shell 命令${suffixZh}`,
+        en: `Please authorize: run an Android shell command${suffixEn}`,
+      },
+    }
+  }
+  if (kind === 'simulate') {
+    return {
+      kind: 'ask',
+      reason: `Simulating user actions through "${toolName}" requires explicit user approval first.`,
+      displayReason: {
+        zh: `请授权：模拟用户操作${suffixZh}`,
+        en: `Please authorize: simulate a user action${suffixEn}`,
       },
     }
   }
@@ -443,8 +655,8 @@ export function screenReadAsk(toolName, kind = 'read') {
       kind: 'ask',
       reason: `Performing a potentially destructive action through "${toolName}" requires explicit user approval first.`,
       displayReason: {
-        zh: '请授权：删除或清空',
-        en: 'Please authorize: delete or clear',
+        zh: `请授权：删除或清空${suffixZh}`,
+        en: `Please authorize: delete or clear${suffixEn}`,
       },
     }
   }
@@ -452,8 +664,8 @@ export function screenReadAsk(toolName, kind = 'read') {
     kind: 'ask',
     reason: `Reading the screen through "${toolName}" requires explicit user approval first.`,
     displayReason: {
-      zh: '请授权：读取屏幕',
-      en: 'Please authorize: read the screen',
+      zh: `请授权：读取屏幕${suffixZh}`,
+      en: `Please authorize: read the screen${suffixEn}`,
     },
   }
 }
@@ -488,6 +700,19 @@ export function localizeApproval(request) {
   const label = TOOL_LABELS[request.toolName]
   if (label) request.toolName = label
   return request
+}
+
+/** 授权卡说明行的括号详情：读屏来源 / 打开对象 / 动作名 / 删除类动作 / 卸载包名 / Shell 命令摘要。 */
+function askDetailOf(operation, exec, source) {
+  switch (operation.kind) {
+    case 'read': return sourceLabel(source)
+    case 'open': return shortDetail(operation.detail ?? openDetailFor(exec))
+    case 'simulate': return shortDetail(operation.label)
+    case 'destructive': return shortDetail(operation.detail ?? operation.label) || '上一步指令/动作'
+    case 'uninstall': return shortDetail(operation.detail)
+    case 'shell': return shortDetail(operation.detail, 60)
+    default: return ''
+  }
 }
 
 function sessionKey(exec) {
@@ -533,7 +758,7 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
 
     const downstream = await next()
     if (downstream.kind !== 'allow') return downstream
-    return screenReadAsk(exec.name, operation.kind)
+    return screenReadAsk(exec.name, operation.kind, askDetailOf(operation, exec, source))
   }
 
   /** 工具真正执行成功后：记账来源、开启或刷新读屏窗口。 */

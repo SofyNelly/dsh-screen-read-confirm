@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, makeNotifier, operationOf, simulateActionsOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, Config, DEFAULT_FEATURES, SIMULATE_FEATURE_KEYS, resolveFeatures, windowMinutesOf, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
+import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, looksUninstall, makeNotifier, openDetail, operationOf, shellOperation, simulateActionsOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, Config, DEFAULT_FEATURES, SIMULATE_FEATURE_KEYS, resolveFeatures, windowMinutesOf, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
 
 const allow = async () => ({ kind: 'allow' })
 const agent = (id) => ({ id })
@@ -13,9 +13,9 @@ function succeed(gate, name, args = {}, id = 'session-1') {
   gate.onResult({ name, arguments: args, agent: agent(id) }, { isError: false })
 }
 
-test('读屏工具识别：phone 9 个、sense_now 读屏 action、video_index 采集 action', () => {
+test('读屏工具识别：phone 10 个、sense_now 读屏 action、video_index 采集 action', () => {
   for (const name of SCREEN_READING_TOOLS) assert.equal(isScreenReadingTool(`mcp__phone__${name}`), true, name)
-  assert.equal(SCREEN_READING_TOOLS.size, 9)
+  assert.equal(SCREEN_READING_TOOLS.size, 10)
 
   assert.equal(sourceOf('sense_now', {}), 'sense_now:screen')
   assert.equal(sourceOf('sense_now', { action: 'watch' }), 'sense_now:screen')
@@ -58,7 +58,7 @@ test('operationOf 操作分类：纯读屏 / 模拟用户操作 / 打开应用�
 
   // 删除/清空类操作：按钮文案、输入文本、删除键都升级为 destructive
   assert.equal(operationOf('mcp__phone__tap', { on: { text: '删除' } }).kind, 'destructive')
-  assert.equal(operationOf('mcp__phone__tap', { text: '卸载' }).kind, 'destructive')
+  assert.equal(operationOf('mcp__phone__tap', { text: '卸载' }).kind, 'uninstall')
   assert.equal(operationOf('mcp__phone__tap', { on: { desc: 'Clear all' } }).kind, 'destructive')
   assert.equal(operationOf('mcp__phone__type', { text: '清空' }).kind, 'destructive')
   assert.equal(operationOf('mcp__phone__type', { text: 'hello' }).kind, 'simulate')
@@ -236,7 +236,7 @@ test('窗口内删除/清空类操作仍需每次确认，允许后不额外通�
   const deleteTap = { on: { text: '删除' } }
   const asked = await call(gate, 'mcp__phone__tap', deleteTap)
   assert.equal(asked.kind, 'ask')
-  assert.equal(asked.displayReason.zh, '请授权：删除或清空')
+  assert.equal(asked.displayReason.zh, '请授权：删除或清空（删除）')
   succeed(gate, 'mcp__phone__tap', deleteTap)
   assert.equal(sent.length, 1) // 已弹卡确认过，执行成功不再额外通知
   // 确认过也不免掉下一次删除操作
@@ -244,7 +244,7 @@ test('窗口内删除/清空类操作仍需每次确认，允许后不额外通�
 
   const deleteKey = await call(gate, 'mcp__phone__key', { key: 'backspace' })
   assert.equal(deleteKey.kind, 'ask')
-  assert.equal(deleteKey.displayReason.zh, '请授权：删除或清空')
+  assert.equal(deleteKey.displayReason.zh, '请授权：删除或清空（删除类按键）')
 
   const runDelete = { steps: [{ do: 'tap', on: { text: '清空' } }, { do: 'read' }] }
   assert.equal((await call(gate, 'mcp__phone__run', runDelete)).kind, 'ask')
@@ -284,7 +284,7 @@ test('删除操作引出确认对话框：确定/坐标/无关键词的 id 点�
   assert.equal((await call(gate, 'mcp__phone__tap_xy', { x: 1, y: 2 })).kind, 'ask')
   const byIdConfirm = await call(gate, 'mcp__phone__tap', { screen: 's131', id: 7 })
   assert.equal(byIdConfirm.kind, 'ask')
-  assert.equal(byIdConfirm.displayReason.zh, '请授权：删除或清空')
+  assert.equal(byIdConfirm.displayReason.zh, '请授权：删除或清空（确定）')
   // run 里包含对话框「确定」步骤也要确认
   assert.equal((await call(gate, 'mcp__phone__run', { steps: [{ do: 'tap', on: { text: '确定' } }, { do: 'read' }] })).kind, 'ask')
   // 点「取消」（按文案或按快照 id）放行，仍是模拟操作
@@ -732,4 +732,116 @@ test('apply 可由配置关闭标题译名，同时保持门禁监听注册', ()
   assert.equal(typeof handlers['tools/pre-execute'], 'function')
   assert.equal(typeof handlers['tools/result'], 'function')
   assert.equal(handlers['approval/request'], undefined)
+})
+
+test('授权卡说明行带具体详情：读屏来源、打开对象、模拟动作', async () => {
+  const gate = createGate()
+  const read = await call(gate, 'mcp__phone__screen')
+  assert.equal(read.displayReason.zh, '请授权：读取屏幕（手机屏幕）')
+  assert.equal(read.displayReason.en, 'Please authorize: read the screen (手机屏幕)')
+  const desktop = await call(gate, 'sense_now', { source: 'obs' })
+  assert.equal(desktop.displayReason.zh, '请授权：读取屏幕（OBS 画面）')
+
+  assert.equal(openDetail({ app: 'zte.com.cn.filer' }), '文件管理')
+  assert.equal(openDetail({ app: 'com.example.unlisted' }), 'com.example.unlisted')
+  assert.equal(openDetail({ app: '时钟' }), '时钟')
+  assert.equal(openDetail({ url: 'https://example.com/path?token=secret#x' }), 'https://example.com')
+  assert.equal(openDetail({ url: 'not a url' }), '链接')
+  assert.equal(openDetail({}), '应用或链接')
+
+  const openApp = await call(gate, 'mcp__phone__open', { app: 'zte.com.cn.alarmclock' })
+  assert.equal(openApp.displayReason.zh, '请授权：打开应用或链接（时钟）')
+  const openUrl = await call(gate, 'mcp__phone__open', { url: 'https://example.com/a?token=abc' })
+  assert.equal(openUrl.displayReason.zh, '请授权：打开应用或链接（https://example.com）')
+  assert.doesNotMatch(openUrl.displayReason.zh, /token|abc/)
+  const sim = await call(gate, 'mcp__phone__tap', { on: { text: '设置' } })
+  assert.equal(sim.kind, 'ask')
+  assert.equal(sim.displayReason.zh, '请授权：模拟用户操作（点按）')
+})
+
+test('卸载应用独立 uninstall 类型：界面与 shell 命令统一文案，窗口内也要确认，成功不续窗不通知', async () => {
+  let clock = 0
+  const sent = []
+  const gate = createGate({ now: () => clock, notify: (info) => sent.push(info) })
+  succeed(gate, 'mcp__phone__screen')
+  assert.equal(sent.length, 1)
+
+  const uiUninstall = { on: { text: '卸载' } }
+  assert.equal(looksUninstall(uiUninstall), true)
+  const askedUi = await call(gate, 'mcp__phone__tap', uiUninstall)
+  assert.equal(askedUi.kind, 'ask')
+  assert.equal(askedUi.displayReason.zh, '请授权：卸载应用')
+  succeed(gate, 'mcp__phone__tap', uiUninstall)
+  assert.equal(sent.length, 1)
+
+  const shellUninstall = { command: 'pm uninstall --user 0 com.example.game' }
+  assert.deepEqual(operationOf('mcp__phone__android_shell', shellUninstall), { kind: 'uninstall', label: '卸载应用', detail: 'com.example.game' })
+  const askedShell = await call(gate, 'mcp__phone__android_shell', shellUninstall)
+  assert.equal(askedShell.kind, 'ask')
+  assert.equal(askedShell.displayReason.zh, '请授权：卸载应用（com.example.game）')
+  succeed(gate, 'mcp__phone__android_shell', shellUninstall)
+  assert.equal(sent.length, 1)
+
+  // 卸载成功不续窗：15 分钟后窗口过期，读屏重新 ask
+  clock += IDLE_TIMEOUT_MS
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+})
+
+test('android_shell 分类：读屏/模拟/打开/卸载按各自规则，未知或复合命令每次确认', async () => {
+  assert.equal(shellOperation('screencap -p /sdcard/a.png').kind, 'read')
+  assert.equal(shellOperation('uiautomator dump /sdcard/ui.xml').kind, 'read')
+  assert.equal(shellOperation('input tap 500 500').kind, 'simulate')
+  assert.deepEqual(simulateActionsOf('mcp__phone__android_shell', { command: 'input tap 500 500' }), ['simulateTap'])
+  assert.deepEqual(simulateActionsOf('mcp__phone__android_shell', { command: 'input swipe 1 2 3 4; input text hello' }), ['simulateSwipe', 'simulateType'])
+  assert.equal(shellOperation('am start -n zte.com.cn.alarmclock/.MainActivity').kind, 'open')
+  assert.equal(shellOperation('am start -n zte.com.cn.alarmclock/.MainActivity').detail, '时钟')
+  assert.equal(shellOperation('pm uninstall com.foo').kind, 'uninstall')
+  assert.equal(shellOperation("su -c 'pm uninstall com.foo'").kind, 'uninstall')
+  assert.equal(shellOperation('input keyevent 67').kind, 'destructive')
+  assert.equal(shellOperation('dumpsys battery').kind, 'shell')
+  assert.equal(shellOperation('screencap -p /sdcard/a.png; rm -rf /sdcard/x').kind, 'shell')
+  assert.equal(shellOperation('pm uninstall com.foo; input tap 1 2').kind, 'uninstall')
+  assert.equal(shellOperation('').kind, 'shell')
+
+  let clock = 0
+  const sent = []
+  const gate = createGate({ now: () => clock, notify: (info) => sent.push(info) })
+  succeed(gate, 'mcp__phone__screen')
+  assert.equal(sent.length, 1)
+
+  // 读屏类 shell 命令共享 phone 窗口，直接放行
+  assert.deepEqual(await call(gate, 'mcp__phone__android_shell', { command: 'screencap -p /sdcard/a.png' }), { kind: 'allow' })
+  // 窗口内模拟：放行并提醒
+  const tap = { command: 'input tap 500 500' }
+  assert.deepEqual(await call(gate, 'mcp__phone__android_shell', tap), { kind: 'allow' })
+  succeed(gate, 'mcp__phone__android_shell', tap)
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].kind, 'simulate')
+  assert.equal(sent[1].label, 'Shell 模拟：点按')
+
+  // 打开/未知/删除：每次确认
+  const open = { command: 'am start -n zte.com.cn.alarmclock/.MainActivity' }
+  const openAsk = await call(gate, 'mcp__phone__android_shell', open)
+  assert.equal(openAsk.kind, 'ask')
+  assert.equal(openAsk.displayReason.zh, '请授权：打开应用或链接（时钟）')
+  succeed(gate, 'mcp__phone__android_shell', open)
+  assert.equal(sent.length, 2)
+
+  const unkAsk = await call(gate, 'mcp__phone__android_shell', { command: 'dumpsys battery' })
+  assert.equal(unkAsk.kind, 'ask')
+  assert.equal(unkAsk.displayReason.zh, '请授权：执行 Android Shell 命令（dumpsys battery）')
+  const mixedAsk = await call(gate, 'mcp__phone__android_shell', { command: 'screencap -p /sdcard/a.png; rm -rf /sdcard/x' })
+  assert.equal(mixedAsk.kind, 'ask')
+  assert.equal(mixedAsk.displayReason.zh, '请授权：执行 Android Shell 命令（screencap -p /sdcard/a.png; rm -rf /sdcard/x）')
+  const delAsk = await call(gate, 'mcp__phone__android_shell', { command: 'input keyevent 67' })
+  assert.equal(delAsk.kind, 'ask')
+  assert.equal(delAsk.displayReason.zh, '请授权：删除或清空（删除类按键）')
+
+  // 打开到过期时间：窗口未因打开/未知操作续期，读屏重新 ask
+  clock += IDLE_TIMEOUT_MS
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+
+  // 单动作开关对 shell 模拟命令同样生效
+  const noTap = createGate({ features: { simulateTap: false } })
+  assert.deepEqual(await call(noTap, 'mcp__phone__android_shell', { command: 'input tap 1 2' }), { kind: 'allow' })
 })
