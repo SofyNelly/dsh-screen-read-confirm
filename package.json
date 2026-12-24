@@ -1,10 +1,10 @@
 {
   "name": "dsh-screen-read-confirm",
-  "version": "0.1.5",
+  "version": "0.1.6-preview.0",
   "private": false,
   "license": "MIT",
   "type": "module",
-  "description": "DSH 读屏门禁：DSH 发起手机读屏前弹出授权确认卡；读屏窗口内放行纯读屏与普通操作，打开应用与删除/清空类操作每次确认。",
+  "description": "DSH 读屏门禁：DSH 发起手机读屏前弹出授权确认卡；读屏窗口内放行纯读屏与普通操作，打开应用与删除/清空类操作每次确认；支持在插件设置中按功能开关调整确认、窗口、通知与标题译名。",
   "keywords": [
     "dsh",
     "dsh-go",
@@ -55,5 +55,8 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.20.1"
   }
 }

@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.1.6-preview.0 (2026-12-24)
+
+未发布的本地可操作预览。
+
+- 新增 `Config` 设置 schema：`enabled`、`gateRead`、`gateSimulate`、`gateOpen`、`gateDestructive`、`autoWindow`、`windowMinutes`、`notify`、`localizeTitles`，默认值保持 0.1.5 行为；DSH Go 插件设置页可直接读取。
+- 门禁按功能开关解耦：关闭某类门禁只放行该类，不借用读屏窗口，也不建立窗口；关闭 `autoWindow` 不开窗；关闭 `notify` 只影响通知。
+- 配置保存在 profile 的 Cordis 配置中，App 表单与终端 YAML 编辑共用同一份配置。
+- 补充配置 schema 与功能开关单测（共 26 项）。
+
 ## 0.1.5 (2026-12-23)
 
 - 授权卡标题里的命令名改为显示中文译名（如 `mcp__phone__screen` →「读取屏幕」），未知工具保持原名；`approval/asked` 审计事件仍记录原始工具名。

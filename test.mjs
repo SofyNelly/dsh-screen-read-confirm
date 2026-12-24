@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, makeNotifier, operationOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
+import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, makeNotifier, operationOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, Config, DEFAULT_FEATURES, resolveFeatures, windowMinutesOf, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
 
 const allow = async () => ({ kind: 'allow' })
 const agent = (id) => ({ id })
@@ -615,4 +615,74 @@ test('通知里优先显示会话标题，没有标题或服务不可用时退�
   const simulateArgs = JSON.parse(calls[1].calls[0].arguments)
   assert.equal(simulateArgs.title, 'DSH 正在模拟用户操作')
   assert.match(simulateArgs.text, /^滚动 · 会话「DSH读屏提权门禁与自动允许通知改造」/)
+})
+
+test('设置页 Config schema：字段齐全、默认值沿用 0.1.5，非法窗口时长回退 15 分钟', () => {
+  const schema = Config.toJSON()
+  const root = schema.refs[schema.uid]
+  assert.deepEqual(Object.keys(root.dict), [
+    'enabled', 'gateRead', 'gateSimulate', 'gateOpen', 'gateDestructive',
+    'autoWindow', 'windowMinutes', 'notify', 'localizeTitles',
+  ])
+  assert.deepEqual(Config({}), {
+    enabled: true,
+    gateRead: true,
+    gateSimulate: true,
+    gateOpen: true,
+    gateDestructive: true,
+    autoWindow: true,
+    windowMinutes: 15,
+    notify: true,
+    localizeTitles: true,
+  })
+  assert.deepEqual(resolveFeatures({}), DEFAULT_FEATURES)
+  assert.equal(resolveFeatures({ gateOpen: false }).gateOpen, false)
+  assert.equal(resolveFeatures({ gateOpen: false }).gateRead, true)
+  assert.equal(windowMinutesOf({}), 15)
+  assert.equal(windowMinutesOf({ windowMinutes: 30 }), 30)
+  assert.equal(windowMinutesOf({ windowMinutes: 0 }), 15)
+  assert.equal(windowMinutesOf({ windowMinutes: 'x' }), 15)
+})
+
+test('功能开关解耦：可分别关闭读屏、模拟、打开、删除门禁，关闭的门禁不借用窗口', async () => {
+  assert.equal((await call(createGate(), 'mcp__phone__screen')).kind, 'ask')
+
+  const noRead = createGate({ features: { gateRead: false } })
+  assert.deepEqual(await call(noRead, 'mcp__phone__screen'), { kind: 'allow' })
+  succeed(noRead, 'mcp__phone__screen')
+  assert.equal((await call(noRead, 'mcp__phone__tap')).kind, 'ask')
+
+  const noOpen = createGate({ features: { gateOpen: false } })
+  assert.deepEqual(await call(noOpen, 'mcp__phone__open', { app: '时钟' }), { kind: 'allow' })
+
+  const noDelete = createGate({ features: { gateDestructive: false } })
+  assert.deepEqual(await call(noDelete, 'mcp__phone__tap', { on: { text: '删除' } }), { kind: 'allow' })
+
+  const noSimulate = createGate({ features: { gateSimulate: false } })
+  assert.deepEqual(await call(noSimulate, 'mcp__phone__tap'), { kind: 'allow' })
+  succeed(noSimulate, 'mcp__phone__tap')
+  assert.equal((await call(noSimulate, 'mcp__phone__screen')).kind, 'ask')
+})
+
+test('读屏窗口与通知开关：autoWindow=false 不开窗，notify=false 静默但窗口仍生效', async () => {
+  const quiet = []
+  const noWindow = createGate({ features: { autoWindow: false }, notify: (info) => quiet.push(info) })
+  assert.equal((await call(noWindow, 'mcp__phone__screen')).kind, 'ask')
+  succeed(noWindow, 'mcp__phone__screen')
+  assert.equal(quiet.length, 0)
+  assert.equal((await call(noWindow, 'mcp__phone__screen')).kind, 'ask')
+
+  const silent = []
+  const noNotify = createGate({ features: { notify: false }, notify: (info) => silent.push(info) })
+  succeed(noNotify, 'mcp__phone__screen')
+  assert.equal(silent.length, 0)
+  assert.deepEqual(await call(noNotify, 'mcp__phone__screen'), { kind: 'allow' })
+})
+
+test('apply 可由配置关闭标题译名，同时保持门禁监听注册', () => {
+  const handlers = {}
+  apply({ on(name, fn) { handlers[name] = fn } }, { localizeTitles: false })
+  assert.equal(typeof handlers['tools/pre-execute'], 'function')
+  assert.equal(typeof handlers['tools/result'], 'function')
+  assert.equal(handlers['approval/request'], undefined)
 })

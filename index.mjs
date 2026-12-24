@@ -17,6 +17,7 @@
 import { appendFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import Schema from '@deepseek-ai/schemastery'
 
 export const name = 'dsh-screen-read-confirm'
 
@@ -25,6 +26,68 @@ export const inject = ['tools']
 
 /** 读屏窗口的空闲超时：15 分钟。 */
 export const IDLE_TIMEOUT_MS = 15 * 60 * 1000
+
+/** 读屏窗口默认空闲分钟数。 */
+export const DEFAULT_WINDOW_MINUTES = 15
+
+/** 功能开关默认值：全部沿用 0.1.5 的行为。 */
+export const DEFAULT_FEATURES = Object.freeze({
+  gateRead: true,
+  gateSimulate: true,
+  gateOpen: true,
+  gateDestructive: true,
+  autoWindow: true,
+  notify: true,
+  localizeTitles: true,
+})
+
+/** DSH Go 插件设置页读取的 Config schema；修改保存在当前 profile 的 Cordis 配置里。 */
+export const Config = Schema.object({
+  enabled: Schema.boolean().default(true).description({ zh: '启用读屏授权确认', en: 'Enable screen-read confirmation' }),
+  gateRead: Schema.boolean().default(true).description({ zh: '读屏前确认：读取屏幕需要授权', en: 'Require approval before screen reads' }),
+  gateSimulate: Schema.boolean().default(true).description({ zh: '模拟操作确认：无读屏窗口时，点按 / 滚动 / 输入 / 按键前授权', en: 'Require approval for simulated actions outside a read window' }),
+  gateOpen: Schema.boolean().default(true).description({ zh: '打开应用或链接前确认', en: 'Require approval before opening apps or links' }),
+  gateDestructive: Schema.boolean().default(true).description({ zh: '删除或清空前确认', en: 'Require approval before delete or clear actions' }),
+  autoWindow: Schema.boolean().default(true).description({ zh: '读屏窗口：放行之后的读屏与普通模拟操作，空闲后失效', en: 'Allow plain reads and normal simulated actions inside a read window' }),
+  windowMinutes: Schema.number().min(1).max(1440).default(DEFAULT_WINDOW_MINUTES).description({ zh: '读屏窗口空闲时长（分钟，1–1440）', en: 'Read window idle timeout (minutes, 1–1440)' }),
+  notify: Schema.boolean().default(true).description({ zh: '发送手机通知，提醒新开窗与模拟操作', en: 'Send phone notifications for read windows and simulated actions' }),
+  localizeTitles: Schema.boolean().default(true).description({ zh: '审批卡标题显示中文工具译名', en: 'Show Chinese tool names in approval titles' }),
+})
+
+/** 兼容未在 profile 中显式配置的新字段：缺省一律保持开启。 */
+export function resolveFeatures(config = {}) {
+  const input = config && typeof config === 'object' ? config : {}
+  return {
+    gateRead: input.gateRead !== false,
+    gateSimulate: input.gateSimulate !== false,
+    gateOpen: input.gateOpen !== false,
+    gateDestructive: input.gateDestructive !== false,
+    autoWindow: input.autoWindow !== false,
+    notify: input.notify !== false,
+    localizeTitles: input.localizeTitles !== false,
+  }
+}
+
+/** 读取配置里的读屏窗口分钟数；非法值退回默认 15 分钟。 */
+export function windowMinutesOf(config = {}) {
+  const minutes = Number(config?.windowMinutes)
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 1440) return DEFAULT_WINDOW_MINUTES
+  return Math.round(minutes)
+}
+
+function timeoutMsOf(config = {}) {
+  return windowMinutesOf(config) * 60 * 1000
+}
+
+function isGatedOperation(features, kind) {
+  switch (kind) {
+    case 'read': return features.gateRead
+    case 'simulate': return features.gateSimulate
+    case 'open': return features.gateOpen
+    case 'destructive': return features.gateDestructive
+    default: return false
+  }
+}
 
 /** 通知工具（手机操控 MCP 的 notify），由 App 弹到通知栏。 */
 export const NOTIFY_TOOL = 'mcp__phone__notify'
@@ -365,11 +428,12 @@ function sessionKey(exec) {
 
 /**
  * 读屏窗口状态机（可按会话分别持有）。
- * @param {{ now?: () => number, timeoutMs?: number, notify?: (info: { sessionId: string, source: string, timeoutMs: number, agent?: unknown, kind?: string, label?: string }) => unknown }} options
+ * @param {{ now?: () => number, timeoutMs?: number, notify?: (info: { sessionId: string, source: string, timeoutMs: number, agent?: unknown, kind?: string, label?: string }) => unknown, features?: object }} options
  */
-export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS, notify } = {}) {
+export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS, notify, features = DEFAULT_FEATURES } = {}) {
   /** @type {Map<string, { window: { source: string, lastActivity: number } | null, senseNowSource?: string, screens: Map<string, Map<number, { label: string, warn: boolean }>>, lastScreenId: string | null, pendingDestructive: { at: number } | null }>} */
   const sessions = new Map()
+  const flags = resolveFeatures(features)
 
   function stateOf(key) {
     let state = sessions.get(key)
@@ -387,9 +451,10 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
     const time = now()
     if (state.pendingDestructive && time - state.pendingDestructive.at >= timeoutMs) state.pendingDestructive = null
     const operation = operationOf(exec.name, exec.arguments, state)
+    if (!isGatedOperation(flags, operation.kind)) return next()
 
     const active = state.window
-    const windowOpen = Boolean(active && active.source === source && time - active.lastActivity < timeoutMs)
+    const windowOpen = Boolean(flags.autoWindow && active && active.source === source && time - active.lastActivity < timeoutMs)
     // 窗口内只有纯读屏和普通模拟操作直接放行；打开应用与删除类操作每次都要 ask。
     if (windowOpen && (operation.kind === 'read' || operation.kind === 'simulate')) {
       const downstream = await next()
@@ -428,12 +493,13 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
       const explicit = stringOf(exec.arguments?.source)?.toLowerCase()
       if (explicit) state.senseNowSource = explicit
     }
+    if (!isGatedOperation(flags, operation.kind) || !flags.autoWindow) return
     const active = state.window
     const wasActive = active && active.source === source && time - active.lastActivity < timeoutMs
     state.window = { source, lastActivity: time }
     // 模拟用户操作：每次成功执行都提醒；其余操作在新开窗、换来源或过期后重新开窗时提醒一次。
     const shouldNotify = operation.kind === 'simulate' || !wasActive
-    if (shouldNotify && typeof notify === 'function') {
+    if (shouldNotify && flags.notify && typeof notify === 'function') {
       try {
         const pending = notify({
           sessionId: sessionKey(exec),
@@ -533,14 +599,17 @@ export function isEnabled(config) {
 export function apply(ctx, config = {}) {
   defaultLog(`apply enabled=${isEnabled(config)}`)
   if (!isEnabled(config)) return
+  const features = resolveFeatures(config)
   const notify = makeNotifier(ctx)
-  const gate = createGate({ notify })
+  const gate = createGate({ notify, features, timeoutMs: timeoutMsOf(config) })
   ctx.on('tools/pre-execute', (exec, next) => gate.preExecute(exec, next))
   ctx.on('tools/result', (exec, result) => gate.onResult(exec, result))
   // 审批卡标题用 request.toolName：在请求送到 DSH Go 等界面之前换成中文译名。
-  ctx.on('approval/request', (request, next) => {
-    localizeApproval(request)
-    return next()
-  }, { prepend: true })
+  if (features.localizeTitles) {
+    ctx.on('approval/request', (request, next) => {
+      localizeApproval(request)
+      return next()
+    }, { prepend: true })
+  }
   ctx.on('dispose', () => notify.dispose())
 }
