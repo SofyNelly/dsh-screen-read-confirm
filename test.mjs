@@ -192,16 +192,18 @@ test('窗口内每次打开应用都要确认：确认成功也不放行下一�
   assert.deepEqual(denied, { kind: 'deny', reason: 'no' })
 })
 
-test('窗口内模拟用户操作放行，成功执行后每次都用通知栏提醒；失败不提醒', async () => {
+test('只有读屏成功才开窗；窗口内模拟用户操作成功每次通知，窗口外模拟成功后不开窗也不通知', async () => {
   const sent = []
   const gate = createGate({ notify: (info) => sent.push(info) })
 
-  // 无窗口时先 ask（模拟操作也会带回新屏幕）
   assert.equal((await call(gate, 'mcp__phone__tap', { on: { text: '设置' } })).kind, 'ask')
   succeed(gate, 'mcp__phone__tap', { on: { text: '设置' } })
+  assert.equal(sent.length, 0)
+  assert.equal((await call(gate, 'mcp__phone__tap', { on: { text: '设置' } })).kind, 'ask')
+
+  succeed(gate, 'mcp__phone__screen')
   assert.equal(sent.length, 1)
-  assert.equal(sent[0].kind, 'simulate')
-  assert.equal(sent[0].label, '点按')
+  assert.equal(sent[0].kind, 'read')
 
   // 窗口内放行：执行成功才提醒
   assert.deepEqual(await call(gate, 'mcp__phone__tap', { on: { text: '设置' } }), { kind: 'allow' })
@@ -342,9 +344,8 @@ test('切换读屏来源重新弹卡：手机 → 桌面 → 摄像头 → 手�
   // 省略 source 时沿用上一次生效的 camera，仍同来源放行
   assert.deepEqual(await call(gate, 'sense_now', { action: 'peek' }), { kind: 'allow' })
   assert.equal(sourceOf('sense_now', { action: 'watch' }, { senseNowSource: 'camera' }), 'sense_now:camera')
-  // 切回手机 → 重新弹卡
-  assert.equal((await call(gate, 'mcp__phone__scroll')).kind, 'ask')
-  succeed(gate, 'mcp__phone__scroll')
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+  succeed(gate, 'mcp__phone__screen')
   assert.deepEqual(await call(gate, 'mcp__phone__key'), { kind: 'allow' })
   // video_index 是新来源
   assert.equal((await call(gate, 'video_index', { action: 'live_capture' })).kind, 'ask')
@@ -650,17 +651,19 @@ test('设置页 Config schema：字段齐全、默认值沿用 0.1.5，非法窗
   assert.equal(resolveFeatures({ gateSimulate: false, simulateTap: true }).simulateTap, true)
   assert.equal(windowMinutesOf({}), 15)
   assert.equal(windowMinutesOf({ windowMinutes: 30 }), 30)
+  assert.equal(windowMinutesOf({ windowMinutes: 31 }), 15)
+  assert.equal(windowMinutesOf({ windowMinutes: 1440 }), 15)
   assert.equal(windowMinutesOf({ windowMinutes: 0 }), 15)
   assert.equal(windowMinutesOf({ windowMinutes: 'x' }), 15)
 })
 
-test('功能开关解耦：可分别关闭读屏、模拟、打开、删除门禁，关闭的门禁不借用窗口', async () => {
+test('功能开关解耦：可分别关闭读屏、模拟、打开、删除门禁', async () => {
   assert.equal((await call(createGate(), 'mcp__phone__screen')).kind, 'ask')
 
   const noRead = createGate({ features: { gateRead: false } })
   assert.deepEqual(await call(noRead, 'mcp__phone__screen'), { kind: 'allow' })
   succeed(noRead, 'mcp__phone__screen')
-  assert.equal((await call(noRead, 'mcp__phone__tap')).kind, 'ask')
+  assert.deepEqual(await call(noRead, 'mcp__phone__tap'), { kind: 'allow' })
 
   const noOpen = createGate({ features: { gateOpen: false } })
   assert.deepEqual(await call(noOpen, 'mcp__phone__open', { app: '时钟' }), { kind: 'allow' })

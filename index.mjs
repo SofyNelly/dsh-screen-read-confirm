@@ -30,6 +30,8 @@ export const IDLE_TIMEOUT_MS = 15 * 60 * 1000
 /** 读屏窗口默认空闲分钟数。 */
 export const DEFAULT_WINDOW_MINUTES = 15
 
+export const MAX_WINDOW_MINUTES = 30
+
 /** 普通模拟动作的独立开关：读屏窗口内自动放行，窗口外确认；关闭则本插件不拦截该动作。 */
 export const SIMULATE_FEATURE_KEYS = Object.freeze([
   'simulateTap',      // 点按
@@ -60,21 +62,21 @@ export const DEFAULT_FEATURES = Object.freeze({
 
 /** DSH Go 插件设置页读取的 Config schema；修改保存在当前 profile 的 Cordis 配置里。 */
 export const Config = Schema.object({
-  enabled: Schema.boolean().default(true).description({ zh: '启用读屏授权确认', en: 'Enable screen-read confirmation' }),
-  gateRead: Schema.boolean().default(true).description({ zh: '读屏前确认：读取屏幕需要授权', en: 'Require approval before screen reads' }),
-  autoWindow: Schema.boolean().default(true).description({ zh: '读屏窗口：读屏放行后开启，窗口内放行已启用的普通模拟动作；关闭后这些动作每次都要确认', en: 'Read window: opens after a read and auto-allows enabled simulated actions inside; when off, they require approval every time' }),
-  simulateTap: Schema.boolean().default(true).description({ zh: '点按确认：窗口内自动放行，窗口外需授权；关闭则不拦截点按', en: 'Tap approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
-  simulateLongPress: Schema.boolean().default(true).description({ zh: '长按确认：窗口内自动放行，窗口外需授权；关闭则不拦截长按', en: 'Long-press approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
-  simulateTapXY: Schema.boolean().default(true).description({ zh: '坐标点按确认：窗口内自动放行，窗口外需授权；关闭则不拦截坐标点按', en: 'Coordinate tap approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
-  simulateSwipe: Schema.boolean().default(true).description({ zh: '滑动确认：窗口内自动放行，窗口外需授权；关闭则不拦截滑动', en: 'Swipe approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
-  simulateScroll: Schema.boolean().default(true).description({ zh: '滚动确认：窗口内自动放行，窗口外需授权；关闭则不拦截滚动', en: 'Scroll approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
-  simulateType: Schema.boolean().default(true).description({ zh: '文字输入确认：窗口内自动放行，窗口外需授权；关闭则不拦截文字输入', en: 'Text-input approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
-  simulateKey: Schema.boolean().default(true).description({ zh: '按键确认：窗口内自动放行，窗口外需授权；关闭则不拦截按键', en: 'Key approval: auto-allowed inside a read window, approval outside; off bypasses this plugin' }),
-  gateOpen: Schema.boolean().default(true).description({ zh: '打开应用或链接前确认', en: 'Require approval before opening apps or links' }),
-  gateDestructive: Schema.boolean().default(true).description({ zh: '删除或清空前确认', en: 'Require approval before delete or clear actions' }),
-  windowMinutes: Schema.number().min(1).max(1440).default(DEFAULT_WINDOW_MINUTES).description({ zh: '读屏窗口空闲时长（分钟，1–1440）', en: 'Read window idle timeout (minutes, 1–1440)' }),
-  notify: Schema.boolean().default(true).description({ zh: '发送手机通知，提醒新开窗与模拟操作', en: 'Send phone notifications for read windows and simulated actions' }),
-  localizeTitles: Schema.boolean().default(true).description({ zh: '审批卡标题显示中文工具译名', en: 'Show Chinese tool names in approval titles' }),
+  enabled: Schema.boolean().default(true).description({ zh: '总开关：关闭后本插件不弹提示、不开读屏窗口、不发通知，也不改审批卡标题', en: 'Master switch: when off, the plugin shows no approval cards, opens no read windows, sends no notifications, and does not rename approval titles' }),
+  gateRead: Schema.boolean().default(true).description({ zh: '读屏前确认：开启时，没有有效读屏窗口的读屏请求要先经过本插件确认；关闭时读屏请求直接放行', en: "Confirm before reading: when on, screen reads without an active read window need this plugin's approval; when off, reads pass directly" }),
+  autoWindow: Schema.boolean().default(true).description({ zh: '读屏窗口：开启后，只有读屏成功完成才会开启窗口；窗口内已启用的模拟动作自动放行，窗口外每次确认；窗口内的读屏和已启用的模拟动作会刷新空闲时长。关闭后不开窗，已启用的模拟动作每次都需确认', en: 'Read window: when on, only a successful screen read opens the window; enabled simulated actions pass inside the window and need approval outside it; reads and enabled simulated actions inside refresh the idle timer. When off, no window opens and enabled simulated actions need approval every time' }),
+  simulateTap: Schema.boolean().default(true).description({ zh: '点按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截点按', en: 'Tap: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept taps' }),
+  simulateLongPress: Schema.boolean().default(true).description({ zh: '长按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截长按', en: 'Long-press: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept long presses' }),
+  simulateTapXY: Schema.boolean().default(true).description({ zh: '坐标点按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截坐标点按', en: 'Coordinate tap: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept coordinate taps' }),
+  simulateSwipe: Schema.boolean().default(true).description({ zh: '滑动：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截滑动', en: 'Swipe: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept swipes' }),
+  simulateScroll: Schema.boolean().default(true).description({ zh: '滚动：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截滚动', en: 'Scroll: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept scrolls' }),
+  simulateType: Schema.boolean().default(true).description({ zh: '文字输入：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截文字输入', en: 'Text input: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept text input' }),
+  simulateKey: Schema.boolean().default(true).description({ zh: '按键：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截按键', en: 'Key press: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept key presses' }),
+  gateOpen: Schema.boolean().default(true).description({ zh: '打开应用或链接前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before opening apps or links: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
+  gateDestructive: Schema.boolean().default(true).description({ zh: '删除或清空前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before delete or clear: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
+  windowMinutes: Schema.number().min(1).max(MAX_WINDOW_MINUTES).default(DEFAULT_WINDOW_MINUTES).description({ zh: '读屏窗口空闲时长：1–30 分钟，默认 15 分钟；没有新活动超过该时长后窗口失效', en: 'Read window idle timeout: 1–30 minutes, default 15; the window expires after this long without activity' }),
+  notify: Schema.boolean().default(true).description({ zh: '手机通知：开启时，新开读屏窗口或窗口内模拟动作成功后发通知；关闭时只停通知，不影响确认和窗口', en: 'Phone notifications: when on, notify when a read window opens or a simulated action succeeds inside the window; when off, only notifications stop' }),
+  localizeTitles: Schema.boolean().default(true).description({ zh: '审批卡标题中文译名：开启时标题里的工具名显示中文译名；关闭时显示原始工具名', en: 'Chinese approval titles: when on, tool names in approval titles are shown in Chinese; when off, raw tool names are shown' }),
 })
 
 /** 兼容未在 profile 中显式配置的新字段：缺省保持开启；旧预览的 gateSimulate:false 映射为各动作关闭。 */
@@ -102,7 +104,7 @@ export function resolveFeatures(config = {}) {
 /** 读取配置里的读屏窗口分钟数；非法值退回默认 15 分钟。 */
 export function windowMinutesOf(config = {}) {
   const minutes = Number(config?.windowMinutes)
-  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 1440) return DEFAULT_WINDOW_MINUTES
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > MAX_WINDOW_MINUTES) return DEFAULT_WINDOW_MINUTES
   return Math.round(minutes)
 }
 
@@ -561,26 +563,26 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
       const explicit = stringOf(exec.arguments?.source)?.toLowerCase()
       if (explicit) state.senseNowSource = explicit
     }
-    if (!isGatedOperation(flags, operation.kind, simulateKeys) || !flags.autoWindow) return
+    if (!flags.autoWindow) return
     const active = state.window
-    const wasActive = active && active.source === source && time - active.lastActivity < timeoutMs
-    state.window = { source, lastActivity: time }
-    // 模拟用户操作：每次成功执行都提醒；其余操作在新开窗、换来源或过期后重新开窗时提醒一次。
-    const shouldNotify = operation.kind === 'simulate' || !wasActive
-    if (shouldNotify && flags.notify && typeof notify === 'function') {
-      try {
-        const pending = notify({
-          sessionId: sessionKey(exec),
-          source,
-          timeoutMs,
-          agent: exec.agent,
-          kind: operation.kind,
-          label: operation.label,
-        })
-        if (pending && typeof pending.catch === 'function') pending.catch(() => {})
-      } catch {
-        // 通知失败不影响读屏窗口
-      }
+    const wasActive = Boolean(active && active.source === source && time - active.lastActivity < timeoutMs)
+    if (operation.kind === 'read') {
+      state.window = { source, lastActivity: time }
+      if (!wasActive) notifyWindow({ sessionId: sessionKey(exec), source, timeoutMs, agent: exec.agent, kind: operation.kind, label: operation.label })
+      return
+    }
+    if (!isGatedOperation(flags, operation.kind, simulateKeys)) return
+    if (operation.kind === 'simulate' && wasActive) {
+      notifyWindow({ sessionId: sessionKey(exec), source, timeoutMs, agent: exec.agent, kind: operation.kind, label: operation.label })
+    }
+  }
+
+  function notifyWindow(info) {
+    if (!flags.notify || typeof notify !== 'function') return
+    try {
+      const pending = notify(info)
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {})
+    } catch {
     }
   }
 

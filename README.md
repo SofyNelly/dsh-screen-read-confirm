@@ -2,7 +2,7 @@
 
 DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一次 / 拒绝）；读屏窗口内放行纯读屏与普通模拟操作，打开应用与删除/清空类操作每次都确认；读屏开窗与模拟操作会通过手机通知栏提醒。0.1.6 预览版支持按功能开关调整这些行为。
 
-- 版本：0.1.6-preview.1
+- 版本：0.1.6-preview.2
 - 显示名：读屏授权确认（`locale/zh.json` 的 `meta.title`；英文名 `Screen-read confirmation`）
 - 许可：MIT
 - 适用：DeepSeek Harness（Cordis）`>=0.3.0-rc.2 <0.4.0-0` + DSH Go 手机操控 MCP 工具
@@ -65,8 +65,8 @@ dsh plugin --profile web add dsh-screen-read-confirm
 | 项 | 默认 | 说明 |
 | --- | --- | --- |
 | `config.enabled`（insert 段内） | `true` | `false` 时插件不注册任何监听（等同停用） |
-| `config.gateRead` | `true` | 读屏前确认；关闭后读屏直接放行，且不建立读屏窗口 |
-| `config.autoWindow` | `true` | 读屏窗口（已合并原「模拟操作确认」）：读屏放行后开启；窗口内自动放行已启用的普通模拟动作，窗口外需确认。关闭后已启用的普通模拟动作每次确认，不自动开窗 |
+| `config.gateRead` | `true` | 读屏前确认；关闭后没有有效读屏窗口时读屏直接放行、不弹本插件确认卡；读屏成功后仍会按 `autoWindow` 开窗 |
+| `config.autoWindow` | `true` | 读屏窗口：开启时，只有读屏成功完成才会开启窗口；窗口内自动放行已启用的普通模拟动作，窗口外每次确认；窗口内的读屏和已启用的模拟动作会刷新空闲时长。关闭后不开窗，已启用的普通模拟动作每次确认 |
 | `config.simulateTap` | `true` | 点按：窗口内自动放行，窗口外确认；关闭则本插件不拦截点按，也不因它开窗或续窗 |
 | `config.simulateLongPress` | `true` | 长按：同上 |
 | `config.simulateTapXY` | `true` | 坐标点按：同上 |
@@ -76,9 +76,9 @@ dsh plugin --profile web add dsh-screen-read-confirm
 | `config.simulateKey` | `true` | 按键：同上 |
 | `config.gateOpen` | `true` | 打开应用或链接前确认 |
 | `config.gateDestructive` | `true` | 删除或清空类操作前确认 |
-| `config.windowMinutes` | `15` | 读屏窗口空闲时长（1–1440 分钟）；非法值回退 15 |
-| `config.notify` | `true` | 手机通知；关闭后不影响门禁与窗口 |
-| `config.localizeTitles` | `true` | 审批卡标题里的工具名显示中文译名；关闭后保留原始工具名 |
+| `config.windowMinutes` | `15` | 读屏窗口空闲时长（1–30 分钟）；超出范围或非法值回退 15 |
+| `config.notify` | `true` | 手机通知；开启时新开读屏窗口、窗口内模拟动作成功后通知；关闭后只停通知，不影响确认和窗口 |
+| `config.localizeTitles` | `true` | 审批卡标题里的工具名显示中文译名；关闭后显示原始工具名 |
 | 环境变量 `DSH_SCREEN_READ_CONFIRM_LOG` | `$DSH_HOME/screen-read-confirm.log`（无 `DSH_HOME` 时为 `~/.dsh/screen-read-confirm.log`） | 通知诊断日志路径，记录每次 apply / 通知结果 |
 
 在 DSH Go App 里可打开「设置 › 插件 › 读屏授权确认 › 设置」直接修改这些开关（需要当前主机带有本机桥接）；保存后由当前 profile 的 Cordis 配置生效。没有 App 设置页时，也可以编辑 `~/.dsh/profiles/web/cordis.patch.yml` 中 `id: dsh-screen-read-confirm` 的 `config`，保存后热重载同样生效。

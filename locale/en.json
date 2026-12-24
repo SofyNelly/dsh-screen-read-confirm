@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Screen-read confirmation",
-    "description": "Shows an approval card before DSH reads your phone screen. Inside a read window, enabled simulated actions are allowed; tap, long-press, coordinate tap, swipe, scroll, text input and key presses can each be configured separately. Opening apps and delete/clear actions require approval every time."
+    "description": "Shows an approval card before DSH reads your phone screen. The read window opens only after a screen read succeeds; inside it, enabled simulated actions are allowed. Tap, long-press, coordinate tap, swipe, scroll, text input and key presses can each be configured separately. Opening apps and delete/clear actions require approval every time."
   }
 }
