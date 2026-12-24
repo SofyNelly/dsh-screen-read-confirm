@@ -845,3 +845,13 @@ test('android_shell 分类：读屏/模拟/打开/卸载按各自规则，未知
   const noTap = createGate({ features: { simulateTap: false } })
   assert.deepEqual(await call(noTap, 'mcp__phone__android_shell', { command: 'input tap 1 2' }), { kind: 'allow' })
 })
+
+test('run 多步删除的授权卡详情按「多步操作：…」格式显示', async () => {
+  const gate = createGate()
+  const asked = await call(gate, 'mcp__phone__run', { steps: [{ do: 'tap', on: { text: '删除行' } }, { do: 'scroll' }] })
+  assert.equal(asked.kind, 'ask')
+  assert.equal(asked.displayReason.zh, '请授权：删除或清空（多步操作：点按、滚动）')
+  assert.equal(asked.displayReason.en, 'Please authorize: delete or clear (多步操作：点按、滚动)')
+  const uninstall = await call(gate, 'mcp__phone__run', { steps: [{ do: 'tap', on: { text: '卸载' } }, { do: 'scroll' }] })
+  assert.equal(uninstall.displayReason.zh, '请授权：卸载应用')
+})

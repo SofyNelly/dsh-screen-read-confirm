@@ -414,7 +414,11 @@ function runOperation(args, state) {
   }
   const label = labels.length > 0 ? `多步操作（${[...new Set(labels)].join('、')}）` : '多步操作'
   if (uninstall) return { kind: 'uninstall', label: '卸载应用' }
-  if (destructive) return { kind: 'destructive', label }
+  if (destructive) return {
+    kind: 'destructive',
+    label,
+    detail: labels.length > 0 ? `多步操作：${[...new Set(labels)].join('、')}` : '多步操作',
+  }
   if (hasOpen) return { kind: 'open', label: '打开应用/链接' }
   if (labels.length > 0) return { kind: 'simulate', label }
   return { kind: 'read', label: '多步读取' }
