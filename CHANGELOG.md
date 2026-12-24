@@ -1,5 +1,15 @@
 # 更新记录
 
+## 0.1.6-preview.4 (2026-12-25)
+
+未发布的预览版，确定剩余四项未决需求并实现：
+
+- 生效范围：本插件的门禁判定、授权卡与通知只在 DSH Go 读屏流程期间生效；流程外只拦读屏请求（流程入口），其余手机操作直接放行。简介同步更新。
+- 新增 `flowMode`：`window`（默认，流程与读屏窗口同寿命）或 `turn`（流程持续到本回合结束；订阅 `session/event` 的 `turn/end` 清流程）。
+- `android_shell` 独立参数组：`shellEnabled`、`shellGateRead`、`shellGateSimulate`、`shellGateOpen`、`shellGateUninstall`、`shellGateDestructive`、`shellUnknownAsk`、`shellNotify`，与主门禁参数互不影响。
+- 路径脱敏：授权卡说明行里的路径只保留根/下级/上两级与当前名称（中间 `…`，≤4 段原样），URL 只留协议与域名。
+- 单元测试增至 37 项并全部通过。
+
 ## 0.1.6-preview.3 (2026-12-25)
 
 未发布的本地可操作预览。

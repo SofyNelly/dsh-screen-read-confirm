@@ -3,7 +3,11 @@
  * DSH 发起读屏前弹出授权确认卡（「允许一次 / 拒绝」）。
  *
  * 规则：
- * - 读屏前必须确认：会话内还没有"读屏窗口"时，任何读屏工具调用先返回 { kind: 'ask' }。
+ * - 生效范围：本插件的判定、授权卡与通知只在 DSH Go 读屏流程期间生效；流程外只拦截读屏请求本身（流程入口）。
+ * - 流程期间两种模式（flowMode）：
+ *   - window（默认）：流程 = 自有读屏窗口（读屏成功后开窗，空闲超时或切换来源即结束）；
+ *   - turn：流程 = 本轮第一次读屏成功后起，到该轮 turn/end 或空闲超时（先到者为准）。
+ * - 读屏前必须确认：流程外或读屏窗口失效时，读屏工具调用先返回 { kind: 'ask' }。
  * - 读屏窗口（同一来源、空闲 15 分钟内有效）内按操作类型区别处理：
  *   - 纯读屏 → 直接放行，不提醒；
  *   - 模拟用户操作（点按、滑动、滚动、输入、按键）→ 直接放行，成功后通知栏提醒；
@@ -11,8 +15,8 @@
  *   - 删除/清空类破坏性操作（关键词、删除键、屏幕快照里的敏感/删除元素、
  *     以及删除操作后确认对话框里的「确定」）→ 仍需授权确认，每次弹卡；
  *   - 卸载应用 → 独立 uninstall 类型，界面与 android_shell 卸载命令统一每次确认；
- *   - android_shell → 归 phone 来源：读屏/模拟/打开/卸载按各自规则，未知或复合命令
- *     每次确认；只有读屏与模拟成功会续窗，打开/卸载/未知不续窗。
+ *   - android_shell → 归 phone 来源，使用独立的 shell 配置组（shellEnabled / shellGate* / shellUnknownAsk / shellNotify）：
+ *     读屏/模拟/打开/卸载/删除类命令按各自规则，未知或复合命令每次确认；只有读屏与模拟成功会续窗（shellNotify 控制其通知）。
  * - 空闲 15 分钟（滑动过期）后窗口失效，下一次读屏重新弹卡；切换读屏来源重新弹卡。
  * - 读屏成功开窗或窗口内模拟用户操作时，通过手机通知栏提醒。
  */
@@ -34,6 +38,10 @@ export const IDLE_TIMEOUT_MS = 15 * 60 * 1000
 export const DEFAULT_WINDOW_MINUTES = 15
 
 export const MAX_WINDOW_MINUTES = 30
+
+export const DEFAULT_FLOW_MODE = 'window'
+
+export const FLOW_MODES = Object.freeze(['window', 'turn'])
 
 /** 普通模拟动作的独立开关：读屏窗口内自动放行，窗口外确认；关闭则本插件不拦截该动作。 */
 export const SIMULATE_FEATURE_KEYS = Object.freeze([
@@ -61,11 +69,20 @@ export const DEFAULT_FEATURES = Object.freeze({
   simulateKey: true,
   notify: true,
   localizeTitles: true,
+  shellEnabled: true,
+  shellGateRead: true,
+  shellGateSimulate: true,
+  shellGateOpen: true,
+  shellGateUninstall: true,
+  shellGateDestructive: true,
+  shellUnknownAsk: true,
+  shellNotify: true,
 })
 
 /** DSH Go 插件设置页读取的 Config schema；修改保存在当前 profile 的 Cordis 配置里。 */
 export const Config = Schema.object({
   enabled: Schema.boolean().default(true).description({ zh: '总开关：关闭后本插件不弹提示、不开读屏窗口、不发通知，也不改审批卡标题', en: 'Master switch: when off, the plugin shows no approval cards, opens no read windows, sends no notifications, and does not rename approval titles' }),
+  flowMode: Schema.union([Schema.const('window'), Schema.const('turn')]).default(DEFAULT_FLOW_MODE).description({ zh: '流程期间模式：window（默认）= 读屏窗口期间，读屏成功开窗，空闲超时或切换来源结束；turn = 本轮第一次读屏成功后起，到本回合结束或空闲超时（先到者为准）。流程外只拦截读屏请求', en: 'Flow period mode: window (default) = while the read window lasts (opened by a successful read, ends after idle timeout or source switch); turn = from the first successful read in a turn until turn end or idle timeout, whichever first. Outside the flow only screen reads are gated' }),
   gateRead: Schema.boolean().default(true).description({ zh: '读屏前确认：开启时，没有有效读屏窗口的读屏请求要先经过本插件确认；关闭时读屏请求直接放行', en: "Confirm before reading: when on, screen reads without an active read window need this plugin's approval; when off, reads pass directly" }),
   autoWindow: Schema.boolean().default(true).description({ zh: '读屏窗口：开启后，只有读屏成功完成才会开启窗口；窗口内已启用的模拟动作自动放行，窗口外每次确认；窗口内的读屏和已启用的模拟动作会刷新空闲时长。关闭后不开窗，已启用的模拟动作每次都需确认', en: 'Read window: when on, only a successful screen read opens the window; enabled simulated actions pass inside the window and need approval outside it; reads and enabled simulated actions inside refresh the idle timer. When off, no window opens and enabled simulated actions need approval every time' }),
   simulateTap: Schema.boolean().default(true).description({ zh: '点按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截点按', en: 'Tap: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept taps' }),
@@ -80,6 +97,14 @@ export const Config = Schema.object({
   windowMinutes: Schema.number().min(1).max(MAX_WINDOW_MINUTES).default(DEFAULT_WINDOW_MINUTES).description({ zh: '读屏窗口空闲时长：1–30 分钟，默认 15 分钟；没有新活动超过该时长后窗口失效', en: 'Read window idle timeout: 1–30 minutes, default 15; the window expires after this long without activity' }),
   notify: Schema.boolean().default(true).description({ zh: '手机通知：开启时，新开读屏窗口或窗口内模拟动作成功后发通知；关闭时只停通知，不影响确认和窗口', en: 'Phone notifications: when on, notify when a read window opens or a simulated action succeeds inside the window; when off, only notifications stop' }),
   localizeTitles: Schema.boolean().default(true).description({ zh: '审批卡标题中文译名：开启时标题里的工具名显示中文译名；关闭时显示原始工具名', en: 'Chinese approval titles: when on, tool names in approval titles are shown in Chinese; when off, raw tool names are shown' }),
+  shellEnabled: Schema.boolean().default(true).description({ zh: 'Android Shell 边界 3 总开关：关闭后本插件完全不拦截 android_shell 命令（不弹卡、不续窗、不通知）', en: 'Android Shell boundary 3 master switch: when off, the plugin does not intercept android_shell commands at all' }),
+  shellGateRead: Schema.boolean().default(true).description({ zh: 'Shell 读屏命令确认：开启时，流程外的读屏类命令与读屏窗口失效时需确认（与手机读屏共用窗口）；关闭时放行', en: 'Confirm read-type shell commands: when on, read commands outside the flow or after the window expires need approval (shares the phone read window); when off, they pass' }),
+  shellGateSimulate: Schema.boolean().default(true).description({ zh: 'Shell 模拟命令确认：开启时，读屏窗口内自动放行并续窗，窗口外（turn 流程内）每次确认；关闭时不拦截', en: 'Confirm simulated shell commands: when on, auto-allowed inside the read window and confirmed outside it (within a turn flow); when off, not intercepted' }),
+  shellGateOpen: Schema.boolean().default(true).description({ zh: 'Shell 打开应用/链接命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm shell open-app/link commands: when on, asked every time; when off, not intercepted' }),
+  shellGateUninstall: Schema.boolean().default(true).description({ zh: 'Shell 卸载命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm shell uninstall commands: when on, asked every time; when off, not intercepted' }),
+  shellGateDestructive: Schema.boolean().default(true).description({ zh: 'Shell 删除/清空命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm shell delete/clear commands: when on, asked every time; when off, not intercepted' }),
+  shellUnknownAsk: Schema.boolean().default(true).description({ zh: 'Shell 未知或复合命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm unknown or compound shell commands: when on, asked every time; when off, not intercepted' }),
+  shellNotify: Schema.boolean().default(true).description({ zh: 'Shell 手机通知：开启时，Shell 读屏开窗或模拟命令成功后发通知；关闭时只停 Shell 通知', en: 'Shell phone notifications: when on, notify when a shell read opens the window or a shell simulate command succeeds; when off, only shell notifications stop' }),
 })
 
 /** 兼容未在 profile 中显式配置的新字段：缺省保持开启；旧预览的 gateSimulate:false 映射为各动作关闭。 */
@@ -101,7 +126,20 @@ export function resolveFeatures(config = {}) {
     simulateKey: simulate('simulateKey'),
     notify: input.notify !== false,
     localizeTitles: input.localizeTitles !== false,
+    shellEnabled: input.shellEnabled !== false,
+    shellGateRead: input.shellGateRead !== false,
+    shellGateSimulate: input.shellGateSimulate !== false,
+    shellGateOpen: input.shellGateOpen !== false,
+    shellGateUninstall: input.shellGateUninstall !== false,
+    shellGateDestructive: input.shellGateDestructive !== false,
+    shellUnknownAsk: input.shellUnknownAsk !== false,
+    shellNotify: input.shellNotify !== false,
   }
+}
+
+/** 读取流程期间模式；未配置或非法值退回 window。 */
+export function resolveFlowMode(config = {}) {
+  return FLOW_MODES.includes(config?.flowMode) ? config.flowMode : DEFAULT_FLOW_MODE
 }
 
 /** 读取配置里的读屏窗口分钟数；非法值退回默认 15 分钟。 */
@@ -127,6 +165,19 @@ function isGatedOperation(features, kind, simulateKeys = []) {
     case 'destructive': return features.gateDestructive
     case 'uninstall': return features.gateDestructive
     case 'shell': return features.gateDestructive
+    default: return false
+  }
+}
+
+/** Android Shell 边界 3 独立门禁判断（不复用主流程参数）。 */
+export function isShellGatedOperation(features, kind) {
+  switch (kind) {
+    case 'read': return features.shellGateRead === true
+    case 'simulate': return features.shellGateSimulate === true
+    case 'open': return features.shellGateOpen === true
+    case 'uninstall': return features.shellGateUninstall === true
+    case 'destructive': return features.shellGateDestructive === true
+    case 'shell': return features.shellUnknownAsk === true
     default: return false
   }
 }
@@ -351,8 +402,37 @@ export const APP_NAMES = {
 
 const PACKAGE_NAME = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/
 
+/** 路径脱敏：保留根路径、下级目录、上一级目录与当前文件（夹）名，中间段用 … 代替；层级 ≤4 原样返回。 */
+export function redactPath(token) {
+  const raw = String(token ?? '')
+  if (!raw) return raw
+  const trailing = raw.endsWith('/')
+  const absolute = raw.startsWith('/')
+  const segs = raw.split('/').filter((s) => s !== '')
+  if (segs.length <= 4) return raw
+  const head = absolute ? `/${segs[0]}/${segs[1]}` : `${segs[0]}/${segs[1]}`
+  const tail = `${segs[segs.length - 2]}/${segs[segs.length - 1]}`
+  return `${head}/…/${tail}${trailing ? '/' : ''}`
+}
+
+/** 文本中的路径/URL 脱敏：URL 只留协议与域名；HTTP(S) 之外按普通文本处理。 */
+export function redactPaths(text) {
+  const raw = String(text ?? '')
+  if (!raw) return raw
+  const noUrls = raw.replace(/\b(?:https?|ftp):\/\/[^\s，。；）)」』]+/gi, (url) => {
+    try {
+      const parsed = new URL(url)
+      return parsed.host ? `${parsed.protocol}//${parsed.host}` : url
+    } catch {
+      const m = url.match(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)/i)
+      return m ? m[1] : url
+    }
+  })
+  return noUrls.replace(/~?\/?[\p{L}\p{N}_.\-@]+(?:\/[\p{L}\p{N}_.\-@]+){2,}/gu, (token) => redactPath(token))
+}
+
 function shortDetail(text, max = 24) {
-  const value = String(text ?? '').replace(/\s+/g, ' ').trim()
+  const value = redactPaths(String(text ?? '').replace(/\s+/g, ' ').trim())
   if (!value) return ''
   return value.length > max ? `${value.slice(0, max - 1)}…` : value
 }
@@ -727,15 +807,15 @@ function sessionKey(exec) {
  * 读屏窗口状态机（可按会话分别持有）。
  * @param {{ now?: () => number, timeoutMs?: number, notify?: (info: { sessionId: string, source: string, timeoutMs: number, agent?: unknown, kind?: string, label?: string }) => unknown, features?: object }} options
  */
-export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS, notify, features = DEFAULT_FEATURES } = {}) {
-  /** @type {Map<string, { window: { source: string, lastActivity: number } | null, senseNowSource?: string, screens: Map<string, Map<number, { label: string, warn: boolean }>>, lastScreenId: string | null, pendingDestructive: { at: number } | null }>} */
+export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS, notify, features = DEFAULT_FEATURES, flowMode = DEFAULT_FLOW_MODE } = {}) {
+  /** @type {Map<string, { window: { source: string, lastActivity: number } | null, flow: { lastActivity: number } | null, senseNowSource?: string, screens: Map<string, Map<number, { label: string, warn: boolean }>>, lastScreenId: string | null, pendingDestructive: { at: number } | null }>} */
   const sessions = new Map()
   const flags = resolveFeatures(features)
 
   function stateOf(key) {
     let state = sessions.get(key)
     if (!state) {
-      state = { window: null, screens: new Map(), lastScreenId: null, pendingDestructive: null }
+      state = { window: null, flow: null, screens: new Map(), lastScreenId: null, pendingDestructive: null }
       sessions.set(key, state)
     }
     return state
@@ -749,14 +829,23 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
     if (state.pendingDestructive && time - state.pendingDestructive.at >= timeoutMs) state.pendingDestructive = null
     const operation = operationOf(exec.name, exec.arguments, state)
     const simulateKeys = operation.kind === 'simulate' ? simulateActionsOf(exec.name, exec.arguments) : []
-    if (!isGatedOperation(flags, operation.kind, simulateKeys)) return next()
+    const shellTool = exec.name === 'mcp__phone__android_shell'
+    if (shellTool && !flags.shellEnabled) return next()
+    const gated = shellTool ? isShellGatedOperation(flags, operation.kind) : isGatedOperation(flags, operation.kind, simulateKeys)
+    if (!gated) return next()
 
     const active = state.window
     const windowOpen = Boolean(flags.autoWindow && active && active.source === source && time - active.lastActivity < timeoutMs)
+    const flowOn = Boolean(state.flow && (flowMode === 'turn' || (state.flow.source === source && time - state.flow.at < timeoutMs)))
+    // 生效范围：流程外只拦截读屏请求（流程入口），其余操作直接放行。
+    if (!flowOn && operation.kind !== 'read') return next()
     // 窗口内只有纯读屏和普通模拟操作直接放行；打开应用与删除类操作每次都要 ask。
     if (windowOpen && (operation.kind === 'read' || operation.kind === 'simulate')) {
       const downstream = await next()
-      if (downstream.kind === 'allow') active.lastActivity = now()
+      if (downstream.kind === 'allow') {
+        active.lastActivity = now()
+        if (state.flow) state.flow.at = now()
+      }
       return downstream
     }
 
@@ -792,18 +881,37 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
       const explicit = stringOf(exec.arguments?.source)?.toLowerCase()
       if (explicit) state.senseNowSource = explicit
     }
+    const shellTool = exec.name === 'mcp__phone__android_shell'
+    if (shellTool && !flags.shellEnabled) return
+    const gated = shellTool ? isShellGatedOperation(flags, operation.kind) : isGatedOperation(flags, operation.kind, simulateKeys)
+    const notifyOn = shellTool ? flags.shellNotify : flags.notify
+
+    // 读屏成功：开始（window 模式按来源与超时，turn 模式持续到回合结束）或替换流程期间。
+    if (operation.kind === 'read') {
+      state.flow = { source, at: time }
+    } else if (operation.kind === 'simulate' && gated && state.flow) {
+      const flowOn = flowMode === 'turn' || (state.flow.source === source && time - state.flow.at < timeoutMs)
+      if (flowOn) state.flow.at = time
+    }
+
     if (!flags.autoWindow) return
     const active = state.window
     const wasActive = Boolean(active && active.source === source && time - active.lastActivity < timeoutMs)
     if (operation.kind === 'read') {
       state.window = { source, lastActivity: time }
-      if (!wasActive) notifyWindow({ sessionId: sessionKey(exec), source, timeoutMs, agent: exec.agent, kind: operation.kind, label: operation.label })
+      if (!wasActive && notifyOn) notifyWindow({ sessionId: sessionKey(exec), source, timeoutMs, agent: exec.agent, kind: operation.kind, label: operation.label })
       return
     }
-    if (!isGatedOperation(flags, operation.kind, simulateKeys)) return
-    if (operation.kind === 'simulate' && wasActive) {
+    if (!gated) return
+    if (operation.kind === 'simulate' && wasActive && notifyOn) {
       notifyWindow({ sessionId: sessionKey(exec), source, timeoutMs, agent: exec.agent, kind: operation.kind, label: operation.label })
     }
+  }
+
+  /** turn 模式：会话回合结束时结束读屏流程期间。 */
+  function onTurnEnd(sessionId) {
+    const state = sessions.get(stringOf(sessionId) ?? '')
+    if (state) state.flow = null
   }
 
   function notifyWindow(info) {
@@ -815,7 +923,7 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
     }
   }
 
-  return { preExecute, onResult }
+  return { preExecute, onResult, onTurnEnd }
 }
 
 let notifySeq = 0
@@ -900,9 +1008,16 @@ export function apply(ctx, config = {}) {
   if (!isEnabled(config)) return
   const features = resolveFeatures(config)
   const notify = makeNotifier(ctx)
-  const gate = createGate({ notify, features, timeoutMs: timeoutMsOf(config) })
+  const flowMode = resolveFlowMode(config)
+  const gate = createGate({ notify, features, timeoutMs: timeoutMsOf(config), flowMode })
   ctx.on('tools/pre-execute', (exec, next) => gate.preExecute(exec, next))
   ctx.on('tools/result', (exec, result) => gate.onResult(exec, result))
+  // turn 模式：会话回合结束时结束读屏流程期间。
+  if (flowMode === 'turn') {
+    ctx.on('session/event', (subject, event) => {
+      if (event?.type === 'turn/end') gate.onTurnEnd(subject?.id)
+    })
+  }
   // 审批卡标题用 request.toolName：在请求送到 DSH Go 等界面之前换成中文译名。
   if (features.localizeTitles) {
     ctx.on('approval/request', (request, next) => {

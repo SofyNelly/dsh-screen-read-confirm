@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, looksUninstall, makeNotifier, openDetail, operationOf, shellOperation, simulateActionsOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, Config, DEFAULT_FEATURES, SIMULATE_FEATURE_KEYS, resolveFeatures, windowMinutesOf, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
+import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, looksUninstall, makeNotifier, openDetail, operationOf, shellOperation, simulateActionsOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, Config, DEFAULT_FEATURES, SIMULATE_FEATURE_KEYS, resolveFeatures, resolveFlowMode, windowMinutesOf, redactPath, redactPaths, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
 
 const allow = async () => ({ kind: 'allow' })
 const agent = (id) => ({ id })
@@ -168,7 +168,8 @@ test('窗口内纯读屏与模拟用户操作放行，打开应用仍 ask；其�
   assert.deepEqual(await call(gate, 'mcp__phone__run'), { kind: 'allow' })
   assert.equal((await call(gate, 'mcp__phone__open', { app: '时钟' })).kind, 'ask')
   assert.equal((await call(gate, 'mcp__phone__run', { steps: [{ do: 'open', app: '时钟' }, { do: 'read' }] })).kind, 'ask')
-  assert.equal((await call(gate, 'mcp__phone__tap', {}, 'session-2')).kind, 'ask')
+  assert.deepEqual(await call(gate, 'mcp__phone__tap', {}, 'session-2'), { kind: 'allow' })
+  assert.equal((await call(gate, 'mcp__phone__screen', {}, 'session-2')).kind, 'ask')
 })
 
 test('窗口内每次打开应用都要确认：确认成功也不放行下一次；下游拒绝不被覆盖', async () => {
@@ -196,10 +197,11 @@ test('只有读屏成功才开窗；窗口内模拟用户操作成功每次通�
   const sent = []
   const gate = createGate({ notify: (info) => sent.push(info) })
 
-  assert.equal((await call(gate, 'mcp__phone__tap', { on: { text: '设置' } })).kind, 'ask')
+  // 流程外模拟操作不拦截、不通知、不开窗；读屏请求作为流程入口仍要确认
+  assert.deepEqual(await call(gate, 'mcp__phone__tap', { on: { text: '设置' } }), { kind: 'allow' })
   succeed(gate, 'mcp__phone__tap', { on: { text: '设置' } })
   assert.equal(sent.length, 0)
-  assert.equal((await call(gate, 'mcp__phone__tap', { on: { text: '设置' } })).kind, 'ask')
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
 
   succeed(gate, 'mcp__phone__screen')
   assert.equal(sent.length, 1)
@@ -622,12 +624,14 @@ test('设置页 Config schema：字段齐全、默认值沿用 0.1.5，非法窗
   const schema = Config.toJSON()
   const root = schema.refs[schema.uid]
   assert.deepEqual(Object.keys(root.dict), [
-    'enabled', 'gateRead', 'autoWindow',
+    'enabled', 'flowMode', 'gateRead', 'autoWindow',
     'simulateTap', 'simulateLongPress', 'simulateTapXY', 'simulateSwipe', 'simulateScroll', 'simulateType', 'simulateKey',
     'gateOpen', 'gateDestructive', 'windowMinutes', 'notify', 'localizeTitles',
+    'shellEnabled', 'shellGateRead', 'shellGateSimulate', 'shellGateOpen', 'shellGateUninstall', 'shellGateDestructive', 'shellUnknownAsk', 'shellNotify',
   ])
   assert.deepEqual(Config({}), {
     enabled: true,
+    flowMode: 'window',
     gateRead: true,
     autoWindow: true,
     simulateTap: true,
@@ -642,6 +646,14 @@ test('设置页 Config schema：字段齐全、默认值沿用 0.1.5，非法窗
     windowMinutes: 15,
     notify: true,
     localizeTitles: true,
+    shellEnabled: true,
+    shellGateRead: true,
+    shellGateSimulate: true,
+    shellGateOpen: true,
+    shellGateUninstall: true,
+    shellGateDestructive: true,
+    shellUnknownAsk: true,
+    shellNotify: true,
   })
   assert.deepEqual(resolveFeatures({}), DEFAULT_FEATURES)
   assert.equal(resolveFeatures({ gateOpen: false }).gateOpen, false)
@@ -684,18 +696,21 @@ test('普通模拟动作逐项解耦：每个动作可单独关闭，关闭的�
   assert.deepEqual(simulateActionsOf('mcp__phone__tap_xy', { x: 1 }), ['simulateTapXY'])
   assert.deepEqual(simulateActionsOf('mcp__phone__run', { steps: [{ do: 'tap' }, { do: 'scroll' }] }).sort(), ['simulateScroll', 'simulateTap'])
 
-  const noTap = createGate({ features: { simulateTap: false } })
+  const noTap = createGate({ features: { simulateTap: false, autoWindow: false } })
+  succeed(noTap, 'mcp__phone__screen')
   assert.deepEqual(await call(noTap, 'mcp__phone__tap'), { kind: 'allow' })
   assert.equal((await call(noTap, 'mcp__phone__tap', { long: true })).kind, 'ask')
   assert.equal((await call(noTap, 'mcp__phone__scroll')).kind, 'ask')
   succeed(noTap, 'mcp__phone__tap')
   assert.equal((await call(noTap, 'mcp__phone__screen')).kind, 'ask')
 
-  const noScroll = createGate({ features: { simulateScroll: false } })
+  const noScroll = createGate({ features: { simulateScroll: false, autoWindow: false } })
+  succeed(noScroll, 'mcp__phone__screen')
   assert.deepEqual(await call(noScroll, 'mcp__phone__scroll', { direction: 'down' }), { kind: 'allow' })
   assert.equal((await call(noScroll, 'mcp__phone__tap')).kind, 'ask')
 
-  const noSwipe = createGate({ features: { simulateSwipe: false } })
+  const noSwipe = createGate({ features: { simulateSwipe: false, autoWindow: false } })
+  succeed(noSwipe, 'mcp__phone__screen')
   assert.deepEqual(await call(noSwipe, 'mcp__phone__tap_xy', { action: 'swipe' }), { kind: 'allow' })
   assert.equal((await call(noSwipe, 'mcp__phone__tap_xy', { x: 1 })).kind, 'ask')
 
@@ -704,9 +719,11 @@ test('普通模拟动作逐项解耦：每个动作可单独关闭，关闭的�
   const noKey = createGate({ features: { simulateKey: false } })
   assert.deepEqual(await call(noKey, 'mcp__phone__key', { key: 'back' }), { kind: 'allow' })
 
-  const mixed = createGate({ features: { simulateTap: false } })
+  const mixed = createGate({ features: { simulateTap: false, autoWindow: false } })
+  succeed(mixed, 'mcp__phone__screen')
   assert.equal((await call(mixed, 'mcp__phone__run', { steps: [{ do: 'tap' }, { do: 'scroll' }] })).kind, 'ask')
-  const none = createGate({ features: { simulateTap: false, simulateScroll: false } })
+  const none = createGate({ features: { simulateTap: false, simulateScroll: false, autoWindow: false } })
+  succeed(none, 'mcp__phone__screen')
   assert.deepEqual(await call(none, 'mcp__phone__run', { steps: [{ do: 'tap' }, { do: 'scroll' }] }), { kind: 'allow' })
 })
 
@@ -749,12 +766,15 @@ test('授权卡说明行带具体详情：读屏来源、打开对象、模拟�
   assert.equal(openDetail({ url: 'not a url' }), '链接')
   assert.equal(openDetail({}), '应用或链接')
 
+  succeed(gate, 'mcp__phone__screen')
   const openApp = await call(gate, 'mcp__phone__open', { app: 'zte.com.cn.alarmclock' })
   assert.equal(openApp.displayReason.zh, '请授权：打开应用或链接（时钟）')
   const openUrl = await call(gate, 'mcp__phone__open', { url: 'https://example.com/a?token=abc' })
   assert.equal(openUrl.displayReason.zh, '请授权：打开应用或链接（https://example.com）')
   assert.doesNotMatch(openUrl.displayReason.zh, /token|abc/)
-  const sim = await call(gate, 'mcp__phone__tap', { on: { text: '设置' } })
+  const noWin = createGate({ features: { autoWindow: false } })
+  succeed(noWin, 'mcp__phone__screen')
+  const sim = await call(noWin, 'mcp__phone__tap', { on: { text: '设置' } })
   assert.equal(sim.kind, 'ask')
   assert.equal(sim.displayReason.zh, '请授权：模拟用户操作（点按）')
 })
@@ -848,10 +868,124 @@ test('android_shell 分类：读屏/模拟/打开/卸载按各自规则，未知
 
 test('run 多步删除的授权卡详情按「多步操作：…」格式显示', async () => {
   const gate = createGate()
+  succeed(gate, 'mcp__phone__screen')
   const asked = await call(gate, 'mcp__phone__run', { steps: [{ do: 'tap', on: { text: '删除行' } }, { do: 'scroll' }] })
   assert.equal(asked.kind, 'ask')
   assert.equal(asked.displayReason.zh, '请授权：删除或清空（多步操作：点按、滚动）')
   assert.equal(asked.displayReason.en, 'Please authorize: delete or clear (多步操作：点按、滚动)')
   const uninstall = await call(gate, 'mcp__phone__run', { steps: [{ do: 'tap', on: { text: '卸载' } }, { do: 'scroll' }] })
   assert.equal(uninstall.displayReason.zh, '请授权：卸载应用')
+})
+
+test('生效范围：流程外只拦读屏入口，其余手机操作直接放行', async () => {
+  const sent = []
+  const gate = createGate({ notify: (info) => sent.push(info) })
+  // 流程外：模拟/打开/删除/卸载/shell 都直接放行，不弹卡不通知
+  assert.deepEqual(await call(gate, 'mcp__phone__tap'), { kind: 'allow' })
+  assert.deepEqual(await call(gate, 'mcp__phone__open', { app: '时钟' }), { kind: 'allow' })
+  assert.deepEqual(await call(gate, 'mcp__phone__tap', { on: { text: '删除' } }), { kind: 'allow' })
+  assert.deepEqual(await call(gate, 'mcp__phone__android_shell', { command: 'pm uninstall com.foo' }), { kind: 'allow' })
+  assert.deepEqual(await call(gate, 'mcp__phone__run', { steps: [{ do: 'open', app: '时钟' }, { do: 'read' }] }), { kind: 'allow' })
+  // 流程入口：读屏仍然先确认
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+  assert.equal(sent.length, 0)
+  // 读屏成功后进入流程：打开、删除恢复每次确认
+  succeed(gate, 'mcp__phone__screen')
+  assert.equal(sent.length, 1)
+  assert.equal((await call(gate, 'mcp__phone__open', { app: '时钟' })).kind, 'ask')
+  assert.equal((await call(gate, 'mcp__phone__tap', { on: { text: '删除' } })).kind, 'ask')
+})
+
+test('flowMode=window：流程与读屏窗口同寿命，过期后非读屏操作放行', async () => {
+  let clock = 0
+  const gate = createGate({ now: () => clock, flowMode: 'window' })
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+  succeed(gate, 'mcp__phone__screen')
+  assert.equal((await call(gate, 'mcp__phone__open', { app: '时钟' })).kind, 'ask')
+  clock += IDLE_TIMEOUT_MS
+  assert.deepEqual(await call(gate, 'mcp__phone__open', { app: '时钟' }), { kind: 'allow' })
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+})
+
+test('flowMode=turn：流程持续到回合结束，回合结束后只留读屏入口确认', async () => {
+  let clock = 0
+  const gate = createGate({ now: () => clock, flowMode: 'turn', features: { autoWindow: false } })
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+  succeed(gate, 'mcp__phone__screen') // 读屏成功进入流程（窗口未开）
+  assert.equal((await call(gate, 'mcp__phone__tap')).kind, 'ask') // 流程内、窗口外 → 确认
+  assert.equal((await call(gate, 'mcp__phone__open', { app: '时钟' })).kind, 'ask')
+  clock += IDLE_TIMEOUT_MS
+  assert.equal((await call(gate, 'mcp__phone__open', { app: '时钟' })).kind, 'ask') // turn 流程不因空闲结束
+  gate.onTurnEnd('session-1')
+  assert.deepEqual(await call(gate, 'mcp__phone__open', { app: '时钟' }), { kind: 'allow' })
+  assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
+  // 另一会话不受影响
+  succeed(gate, 'mcp__phone__screen', {}, 'session-2')
+  assert.equal((await call(gate, 'mcp__phone__open', { app: '时钟' }, 'session-2')).kind, 'ask')
+  gate.onTurnEnd('session-2')
+  assert.deepEqual(await call(gate, 'mcp__phone__open', { app: '时钟' }, 'session-2'), { kind: 'allow' })
+})
+
+test('android_shell 独立参数组：shell* 开关与主门禁互不影响', async () => {
+  const noShell = createGate({ features: { shellEnabled: false } })
+  succeed(noShell, 'mcp__phone__screen')
+  assert.deepEqual(await call(noShell, 'mcp__phone__android_shell', { command: 'pm uninstall com.foo' }), { kind: 'allow' })
+  assert.equal((await call(noShell, 'mcp__phone__open', { app: '时钟' })).kind, 'ask')
+
+  const noShellOpen = createGate({ features: { shellGateOpen: false } })
+  succeed(noShellOpen, 'mcp__phone__screen')
+  assert.deepEqual(await call(noShellOpen, 'mcp__phone__android_shell', { command: 'am start -n zte.com.cn.alarmclock/.MainActivity' }), { kind: 'allow' })
+  assert.equal((await call(noShellOpen, 'mcp__phone__open', { app: '时钟' })).kind, 'ask')
+
+  const noUninstall = createGate({ features: { shellGateUninstall: false } })
+  succeed(noUninstall, 'mcp__phone__screen')
+  assert.deepEqual(await call(noUninstall, 'mcp__phone__android_shell', { command: 'pm uninstall com.foo' }), { kind: 'allow' })
+
+  const noDestructive = createGate({ features: { shellGateDestructive: false } })
+  succeed(noDestructive, 'mcp__phone__screen')
+  assert.deepEqual(await call(noDestructive, 'mcp__phone__android_shell', { command: 'input keyevent 67' }), { kind: 'allow' })
+
+  const noUnknown = createGate({ features: { shellUnknownAsk: false } })
+  succeed(noUnknown, 'mcp__phone__screen')
+  assert.deepEqual(await call(noUnknown, 'mcp__phone__android_shell', { command: 'dumpsys battery' }), { kind: 'allow' })
+
+  const noRead = createGate({ features: { shellGateRead: false } })
+  assert.deepEqual(await call(noRead, 'mcp__phone__android_shell', { command: 'screencap -p /sdcard/a.png' }), { kind: 'allow' })
+
+  // 主门禁关闭不影响 shell 组；shellGateSimulate 控制 shell 模拟命令
+  const noMainOpen = createGate({ features: { gateOpen: false } })
+  succeed(noMainOpen, 'mcp__phone__screen')
+  assert.deepEqual(await call(noMainOpen, 'mcp__phone__open', { app: '时钟' }), { kind: 'allow' })
+  assert.equal((await call(noMainOpen, 'mcp__phone__android_shell', { command: 'am start -n zte.com.cn.alarmclock/.MainActivity' })).kind, 'ask')
+
+  const noShellSim = createGate({ features: { shellGateSimulate: false, autoWindow: false } })
+  succeed(noShellSim, 'mcp__phone__screen')
+  assert.deepEqual(await call(noShellSim, 'mcp__phone__android_shell', { command: 'input tap 1 2' }), { kind: 'allow' })
+})
+
+test('路径脱敏：只保留根/下级/上一级/当前名，URL 只留协议与域名', () => {
+  assert.equal(redactPath('/storage/emulated/0/Download/测试.txt'), '/storage/emulated/…/Download/测试.txt')
+  assert.equal(redactPath('/sdcard/DCIM/Camera/photo.jpg'), '/sdcard/DCIM/Camera/photo.jpg')
+  assert.equal(redactPath('/sdcard/DCIM/Camera/sub/photo.jpg'), '/sdcard/DCIM/…/sub/photo.jpg')
+  assert.equal(redactPath('/a/b/c'), '/a/b/c')
+  assert.equal(redactPath('/a/b/c/d/'), '/a/b/c/d/')
+  assert.equal(redactPath('/a/b/c/d/e/'), '/a/b/…/d/e/')
+  assert.equal(redactPath('foo/bar/baz/qux'), 'foo/bar/baz/qux')
+  assert.equal(redactPath('foo/bar/x/baz/qux'), 'foo/bar/…/baz/qux')
+  assert.equal(redactPaths('打开 /storage/emulated/0/Download/测试.txt 和 https://example.com/a/b?x=1'), '打开 /storage/emulated/…/Download/测试.txt 和 https://example.com')
+})
+
+test('flowMode 配置解析与 apply 订阅：仅 turn 模式订阅 session/event', () => {
+  assert.equal(resolveFlowMode({}), 'window')
+  assert.equal(resolveFlowMode({ flowMode: 'turn' }), 'turn')
+  assert.equal(resolveFlowMode({ flowMode: 'WINDOW' }), 'window')
+  assert.equal(resolveFlowMode({ flowMode: 'nope' }), 'window')
+
+  const turn = {}
+  apply({ on(name, fn) { turn[name] = fn } }, { flowMode: 'turn' })
+  assert.equal(typeof turn['session/event'], 'function')
+  const win = {}
+  apply({ on(name, fn) { win[name] = fn } }, {})
+  assert.equal(win['session/event'], undefined)
+  assert.equal(typeof win['tools/pre-execute'], 'function')
 })

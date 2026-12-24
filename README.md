@@ -115,6 +115,13 @@ dsh plugin --profile web add dsh-screen-read-confirm
 
 多设备协作：平板是主设备（主要改代码、推送与 npm 2FA 审批），手机是辅助设备（协助改代码、推送与安装验证）。GitHub 是唯一代码源，npm 是唯一安装源；切换设备前先 push，另一端先 `git pull --rebase`；不要同步 `.dsh`、`node_modules` 或 `.npmrc`，每台设备各自登录 GitHub / npm。完整流程与当前状态快照见 [`docs/跨设备协作.md`](docs/跨设备协作.md)。当前预览分支为 `preview/0.1.6-settings`，尚未打标签或发布。
 
+## 0.1.6 预览设置补充（0.1.6-preview.4）
+
+- **生效范围**：本插件的判定、授权卡与通知只在 DSH Go 读屏流程期间生效。流程外的读屏请求会先确认（流程入口），其余手机操作直接放行；流程期间内按各操作规则处理。
+- **流程期间模式 `flowMode`**：`window`（默认）流程与读屏窗口同寿命，读屏成功进入流程、换来源或空闲超时结束；`turn` 流程持续到本回合结束（会话 `turn/end` 事件），不受空闲超时影响。
+- **Android Shell 独立参数组**：`shellEnabled`（总开关）、`shellGateRead`、`shellGateSimulate`、`shellGateOpen`、`shellGateUninstall`、`shellGateDestructive`、`shellUnknownAsk`（未知/复合命令确认）、`shellNotify`，与主门禁参数互不影响。
+- **路径脱敏**：授权卡说明行里的路径只保留「根路径/下级目录/…/上一级目录/当前名称」，层级不超过 4 段原样显示；URL 只显示协议与域名。
+
 ## 开发
 
 ```sh

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Screen-read confirmation",
-    "description": "Shows an approval card before DSH reads your phone screen. The read window opens only after a screen read succeeds; inside it, enabled simulated actions are allowed. Tap, long-press, coordinate tap, swipe, scroll, text input and key presses can each be configured separately. Opening apps, delete/clear actions and uninstalling apps require approval every time. Android Shell commands are also gated; unrecognized commands require approval every time."
+    "description": "DSH screen-read gate: active during a DSH Go screen-reading flow — asks for approval before the first read; inside the flow, screen reads and enabled simulated actions pass, while opening apps, uninstalling, and delete/clear actions are confirmed every time. The read window lasts 1–30 minutes and the flow can be window-based or turn-based; Android Shell commands have their own setting group; paths and links in approval details are redacted."
   }
 }
