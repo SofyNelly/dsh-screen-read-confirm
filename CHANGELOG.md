@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.1.6-preview.7 (2026-12-25)
+
+未发布的预览版。
+
+- A：撤回 preview.6 的 G3 说明文案改动，恢复 preview.5 的字段说明；本版按新的 B/C 要求调整界面结构。
+- B：配置改为顶层分组字段 `mainWindow/mainTurn`、`simulateWindow/simulateTurn`、`shellWindow/shellTurn`；设置页分组标题直接显示「主门禁组」「模拟手机操控」「Android Shell 组」，不再带模式后缀与父级前缀。
+- C：`shellEnabled` 移到顶层「门禁开关」下面并改称 Android Shell 开关，关闭后隐藏 Android Shell 组且停止拦截 shell；删除顶层 `shell` 字段；旧版嵌套/扁平配置仍作为运行时回退读取。
+- 测试 38 项全部通过。
+
 ## 0.1.6-preview.6 (2026-12-25)
 
 未发布的预览版。

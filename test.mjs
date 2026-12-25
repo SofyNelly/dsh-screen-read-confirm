@@ -620,45 +620,45 @@ test('通知里优先显示会话标题，没有标题或服务不可用时退�
   assert.match(simulateArgs.text, /^滚动 · 会话「DSH读屏提权门禁与自动允许通知改造」/)
 })
 
-test('设置页 Config schema：主门禁组与 Android Shell 组各含 window/turn 独立配置，旧版扁平配置仍兼容', () => {
+test('设置页 Config schema：顶层分组、Shell 开关独立、window/turn 独立且兼容旧版', () => {
   const schema = Config.toJSON()
   const root = schema.refs[schema.uid]
-  assert.deepEqual(Object.keys(root.dict), ['enabled', 'flowMode', 'main', 'shell'])
+  assert.deepEqual(Object.keys(root.dict), ['enabled', 'shellEnabled', 'flowMode', 'mainWindow', 'simulateWindow', 'shellWindow', 'mainTurn', 'simulateTurn', 'shellTurn'])
 
   const defaults = Config({})
   assert.equal(defaults.enabled, true)
+  assert.equal(defaults.shellEnabled, true)
   assert.equal(defaults.flowMode, 'window')
-  assert.deepEqual(Object.keys(defaults.main.window), ['simulate', 'gateRead', 'autoWindow', 'gateOpen', 'gateDestructive', 'windowMinutes', 'notify', 'localizeTitles'])
-  assert.deepEqual(Object.keys(defaults.main.window.simulate), SIMULATE_FEATURE_KEYS)
-  assert.deepEqual(Object.keys(defaults.shell.window), ['shellEnabled', 'shellGateRead', 'shellGateSimulate', 'shellGateOpen', 'shellGateUninstall', 'shellGateDestructive', 'shellUnknownAsk', 'shellNotify'])
-  assert.equal(defaults.main.turn.windowMinutes, 15)
-  assert.equal(defaults.shell.turn.shellUnknownAsk, true)
+  assert.deepEqual(Object.keys(defaults.mainWindow), ['gateRead', 'autoWindow', 'gateOpen', 'gateDestructive', 'windowMinutes', 'notify', 'localizeTitles'])
+  assert.deepEqual(Object.keys(defaults.simulateWindow), SIMULATE_FEATURE_KEYS)
+  assert.deepEqual(Object.keys(defaults.shellWindow), ['shellGateRead', 'shellGateSimulate', 'shellGateOpen', 'shellGateUninstall', 'shellGateDestructive', 'shellUnknownAsk', 'shellNotify'])
+  assert.equal(defaults.mainTurn.windowMinutes, 15)
+  assert.equal(defaults.shellTurn.shellUnknownAsk, true)
 
   const custom = Config({
     flowMode: 'turn',
-    main: {
-      window: { gateRead: false, windowMinutes: 5, simulate: { simulateTap: false } },
-      turn: { windowMinutes: 25 },
-    },
-    shell: {
-      window: { shellEnabled: false },
-      turn: { shellNotify: false },
-    },
+    shellEnabled: false,
+    mainWindow: { gateRead: false, windowMinutes: 5 },
+    simulateWindow: { simulateTap: false },
+    shellWindow: { shellGateRead: false },
+    mainTurn: { windowMinutes: 25 },
+    simulateTurn: { simulateTap: false },
+    shellTurn: { shellNotify: false },
   })
-  assert.equal(custom.main.window.gateRead, false)
-  assert.equal(custom.main.turn.gateRead, true)
-  assert.equal(custom.main.window.simulate.simulateTap, false)
-  assert.equal(custom.main.turn.simulate.simulateTap, true)
-  assert.equal(custom.shell.window.shellEnabled, false)
-  assert.equal(custom.shell.turn.shellEnabled, true)
+  assert.equal(custom.mainWindow.gateRead, false)
+  assert.equal(custom.mainTurn.gateRead, true)
+  assert.equal(custom.simulateWindow.simulateTap, false)
+  assert.equal(custom.simulateTurn.simulateTap, false)
+  assert.equal(custom.shellEnabled, false)
   assert.equal(resolveFeatures(custom).gateRead, true)
   assert.equal(resolveFeatures(custom, 'window').gateRead, false)
   assert.equal(resolveFeatures(custom, 'window').simulateTap, false)
-  assert.equal(resolveFeatures(custom, 'turn').simulateTap, true)
+  assert.equal(resolveFeatures(custom, 'window').shellEnabled, false)
+  assert.equal(resolveFeatures(custom, 'turn').shellNotify, false)
   assert.equal(windowMinutesOf(custom), 25)
   assert.equal(windowMinutesOf(custom, 'window'), 5)
 
-  // 旧版扁平配置作为未写嵌套字段的兼容回退
+  // 旧版扁平配置作为未写分组字段的兼容回退
   assert.deepEqual(resolveFeatures({}), DEFAULT_FEATURES)
   assert.equal(resolveFeatures({ gateOpen: false }).gateOpen, false)
   assert.equal(resolveFeatures({ gateOpen: false }).gateRead, true)
@@ -671,37 +671,54 @@ test('设置页 Config schema：主门禁组与 Android Shell 组各含 window/t
   assert.equal(windowMinutesOf({ windowMinutes: 1440 }), 15)
   assert.equal(windowMinutesOf({ windowMinutes: 0 }), 15)
   assert.equal(windowMinutesOf({ windowMinutes: 'x' }), 15)
+
+  // 旧预览.5 的 main/shell 嵌套配置也作为回退读取
+  const legacyNested = {
+    flowMode: 'turn',
+    main: { window: { gateRead: false, windowMinutes: 5, simulate: { simulateTap: false } }, turn: { windowMinutes: 25 } },
+    shell: { window: { shellEnabled: false, shellGateRead: false }, turn: { shellEnabled: true, shellNotify: false } },
+  }
+  assert.equal(resolveFeatures(legacyNested, 'window').gateRead, false)
+  assert.equal(resolveFeatures(legacyNested, 'window').simulateTap, false)
+  assert.equal(resolveFeatures(legacyNested, 'window').shellEnabled, false)
+  assert.equal(resolveFeatures(legacyNested, 'turn').shellEnabled, true)
+  assert.equal(resolveFeatures(legacyNested, 'turn').shellNotify, false)
+  assert.equal(windowMinutesOf(legacyNested), 25)
 })
 
-test('设置页只显示当前模式：syncModeSchema 隐藏另一模式的 main/shell 分支且不丢配置', () => {
-  const main = Config.dict.main.dict
-  const shell = Config.dict.shell.dict
+test('设置页只显示当前模式：隐藏非当前模式分组，关闭 Shell 后隐藏 Shell 组', () => {
+  const keys = ['mainWindow', 'simulateWindow', 'shellWindow', 'mainTurn', 'simulateTurn', 'shellTurn']
+  const hiddenOf = (key) => Config.dict[key].meta?.hidden
+  const reset = () => { for (const key of keys) Config.dict[key].meta.hidden = false }
 
-  assert.equal(syncModeSchema({ flowMode: 'window' }), 'window')
-  assert.equal(main.window.meta?.hidden, false)
-  assert.equal(main.turn.meta?.hidden, true)
-  assert.equal(shell.window.meta?.hidden, false)
-  assert.equal(shell.turn.meta?.hidden, true)
+  assert.equal(syncModeSchema({ flowMode: 'window', shellEnabled: true }), 'window')
+  for (const key of keys) assert.equal(hiddenOf(key), !key.includes('Window'), key)
 
-  assert.equal(syncModeSchema({ flowMode: 'turn' }), 'turn')
-  assert.equal(main.window.meta?.hidden, true)
-  assert.equal(main.turn.meta?.hidden, false)
-  assert.equal(shell.window.meta?.hidden, true)
-  assert.equal(shell.turn.meta?.hidden, false)
+  assert.equal(syncModeSchema({ flowMode: 'turn', shellEnabled: true }), 'turn')
+  for (const key of keys) assert.equal(hiddenOf(key), !key.includes('Turn'), key)
 
-  // 非法 flowMode 回退 window；隐藏只是视图标记，两个模式的数据仍然存在
-  assert.equal(syncModeSchema({ flowMode: 'bad' }), 'window')
-  assert.equal(main.window.meta?.hidden, false)
-  assert.equal(main.turn.meta?.hidden, true)
+  assert.equal(syncModeSchema({ flowMode: 'window', shellEnabled: false }), 'window')
+  assert.equal(hiddenOf('mainWindow'), false)
+  assert.equal(hiddenOf('simulateWindow'), false)
+  assert.equal(hiddenOf('shellWindow'), true)
+  assert.equal(hiddenOf('mainTurn'), true)
+  assert.equal(hiddenOf('shellTurn'), true)
+
+  assert.equal(syncModeSchema({ flowMode: 'turn', shellEnabled: false }), 'turn')
+  assert.equal(hiddenOf('mainTurn'), false)
+  assert.equal(hiddenOf('simulateTurn'), false)
+  assert.equal(hiddenOf('shellTurn'), true)
+
+  // 旧版嵌套 shell.<mode>.shellEnabled=false 也隐藏 Shell 组；非法 flowMode 回退 window
+  assert.equal(syncModeSchema({ flowMode: 'bad', shell: { window: { shellEnabled: false } } }), 'window')
+  assert.equal(hiddenOf('mainWindow'), false)
+  assert.equal(hiddenOf('shellWindow'), true)
+  assert.equal(hiddenOf('mainTurn'), true)
+
   const values = Config({ flowMode: 'turn' })
-  assert.equal(values.main.window.windowMinutes, 15)
-  assert.equal(values.main.turn.windowMinutes, 15)
-
-  // 恢复默认可见状态，避免影响后续断言
-  main.window.meta.hidden = false
-  main.turn.meta.hidden = false
-  shell.window.meta.hidden = false
-  shell.turn.meta.hidden = false
+  assert.equal(values.mainWindow.windowMinutes, 15)
+  assert.equal(values.mainTurn.windowMinutes, 15)
+  reset()
 })
 
 test('功能开关解耦：可分别关闭读屏、模拟、打开、删除门禁', async () => {
