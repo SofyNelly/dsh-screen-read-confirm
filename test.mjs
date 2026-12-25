@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, looksUninstall, makeNotifier, openDetail, operationOf, shellOperation, simulateActionsOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, Config, DEFAULT_FEATURES, SIMULATE_FEATURE_KEYS, resolveFeatures, resolveFlowMode, windowMinutesOf, redactPath, redactPaths, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
+import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, looksUninstall, makeNotifier, openDetail, operationOf, shellOperation, simulateActionsOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, Config, DEFAULT_FEATURES, SIMULATE_FEATURE_KEYS, resolveFeatures, resolveFlowMode, syncModeSchema, windowMinutesOf, redactPath, redactPaths, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
 
 const allow = async () => ({ kind: 'allow' })
 const agent = (id) => ({ id })
@@ -671,6 +671,37 @@ test('设置页 Config schema：主门禁组与 Android Shell 组各含 window/t
   assert.equal(windowMinutesOf({ windowMinutes: 1440 }), 15)
   assert.equal(windowMinutesOf({ windowMinutes: 0 }), 15)
   assert.equal(windowMinutesOf({ windowMinutes: 'x' }), 15)
+})
+
+test('设置页只显示当前模式：syncModeSchema 隐藏另一模式的 main/shell 分支且不丢配置', () => {
+  const main = Config.dict.main.dict
+  const shell = Config.dict.shell.dict
+
+  assert.equal(syncModeSchema({ flowMode: 'window' }), 'window')
+  assert.equal(main.window.meta?.hidden, false)
+  assert.equal(main.turn.meta?.hidden, true)
+  assert.equal(shell.window.meta?.hidden, false)
+  assert.equal(shell.turn.meta?.hidden, true)
+
+  assert.equal(syncModeSchema({ flowMode: 'turn' }), 'turn')
+  assert.equal(main.window.meta?.hidden, true)
+  assert.equal(main.turn.meta?.hidden, false)
+  assert.equal(shell.window.meta?.hidden, true)
+  assert.equal(shell.turn.meta?.hidden, false)
+
+  // 非法 flowMode 回退 window；隐藏只是视图标记，两个模式的数据仍然存在
+  assert.equal(syncModeSchema({ flowMode: 'bad' }), 'window')
+  assert.equal(main.window.meta?.hidden, false)
+  assert.equal(main.turn.meta?.hidden, true)
+  const values = Config({ flowMode: 'turn' })
+  assert.equal(values.main.window.windowMinutes, 15)
+  assert.equal(values.main.turn.windowMinutes, 15)
+
+  // 恢复默认可见状态，避免影响后续断言
+  main.window.meta.hidden = false
+  main.turn.meta.hidden = false
+  shell.window.meta.hidden = false
+  shell.turn.meta.hidden = false
 })
 
 test('功能开关解耦：可分别关闭读屏、模拟、打开、删除门禁', async () => {

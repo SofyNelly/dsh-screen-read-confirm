@@ -2,7 +2,7 @@
 
 DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一次 / 拒绝）；读屏窗口内放行纯读屏与普通模拟操作，打开应用、删除/清空与卸载类操作每次都确认；`android_shell` 命令同样纳入门禁，无法识别的命令每次确认；读屏开窗与模拟操作会通过手机通知栏提醒。0.1.6 预览版支持按功能开关调整这些行为。
 
-- 版本：0.1.6-preview.5
+- 版本：0.1.6-preview.6
 - 显示名：读屏授权确认（`locale/zh.json` 的 `meta.title`；英文名 `Screen-read confirmation`）
 - 许可：MIT
 - 适用：DeepSeek Harness（Cordis）`>=0.3.0-rc.2 <0.4.0-0` + DSH Go 手机操控 MCP 工具
@@ -115,13 +115,14 @@ shell（Android Shell 组）
 
 多设备协作：平板是主设备（主要改代码、推送与 npm 2FA 审批），手机是辅助设备（协助改代码、推送与安装验证）。GitHub 是唯一代码源，npm 是唯一安装源；切换设备前先 push，另一端先 `git pull --rebase`；不要同步 `.dsh`、`node_modules` 或 `.npmrc`，每台设备各自登录 GitHub / npm。完整流程与当前状态快照见 [`docs/跨设备协作.md`](docs/跨设备协作.md)。当前预览分支为 `preview/0.1.6-settings`，尚未打标签或发布。
 
-## 0.1.6 预览设置补充（0.1.6-preview.5）
+## 0.1.6 预览设置补充（0.1.6-preview.6）
 
 - **生效范围**：本插件的判定、授权卡与通知只在 DSH Go 读屏流程期间生效。流程外的读屏请求会先确认（流程入口），其余手机操作直接放行；流程期间内按各操作规则处理。
 - **流程期间模式 `flowMode`**：`window`（默认）流程与读屏窗口同寿命，读屏成功进入流程、换来源或空闲超时结束；`turn` 流程持续到本回合结束（会话 `turn/end` 事件），不受空闲超时影响。
 - **配置结构（方案 B）**：`main`（主门禁组）和 `shell`（Android Shell 组）各自包含 `window`、`turn` 两套独立配置；`main.<模式>.simulate` 是「模拟手机操控」子菜单，含七项模拟动作开关。运行时按 `flowMode` 取对应模式，`window` 与 `turn` 互不覆盖。
 - **Android Shell 独立参数组**：`shell.<模式>.shellEnabled`（总开关）、`shellGateRead`、`shellGateSimulate`、`shellGateOpen`、`shellGateUninstall`、`shellGateDestructive`、`shellUnknownAsk`（未知/复合命令确认）、`shellNotify`，与主门禁参数互不影响。
 - **路径脱敏**：授权卡说明行里的路径只保留「根路径/下级目录/…/上一级目录/当前名称」，层级不超过 4 段原样显示；URL 只显示协议与域名。
+- **设置页显示范围**：App 设置页只显示当前 `flowMode` 下的 `main` / `shell` 两组配置；另一模式的字段由 `syncModeSchema` 标记为隐藏但仍保留在同一份 Config 中。切换 `flowMode` 并保存后，重新打开设置页即可只看到新模式；各开关的说明均为字段功能说明（开启/关闭时的实际效果）。
 
 ## 开发
 

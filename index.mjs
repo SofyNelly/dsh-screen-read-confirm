@@ -98,7 +98,7 @@ function mainModeSchema(modeDescription) {
     gateRead: Schema.boolean().default(true).description({ zh: '读屏前确认：开启时，没有有效读屏窗口的读屏请求要先经过本插件确认；关闭时读屏请求直接放行', en: "Confirm before reading: when on, screen reads without an active read window need this plugin's approval; when off, reads pass directly" }),
     autoWindow: Schema.boolean().default(true).description({ zh: '读屏窗口：开启后，只有读屏成功完成才会开启窗口；窗口内已启用的模拟动作自动放行，窗口外每次确认；窗口内的读屏和已启用的模拟动作会刷新空闲时长。关闭后不开窗，已启用的模拟动作每次都需确认', en: 'Read window: when on, only a successful screen read opens the window; enabled simulated actions pass inside the window and need approval outside it; reads and enabled simulated actions inside refresh the idle timer. When off, no window opens and enabled simulated actions need approval every time' }),
     gateOpen: Schema.boolean().default(true).description({ zh: '打开应用或链接前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before opening apps or links: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
-    gateDestructive: Schema.boolean().default(true).description({ zh: '删除、清空、卸载或未知 Shell 命令前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before delete, clear, uninstall or an unknown shell command: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
+    gateDestructive: Schema.boolean().default(true).description({ zh: '删除或清空前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before delete or clear: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
     windowMinutes: Schema.number().min(1).max(MAX_WINDOW_MINUTES).default(DEFAULT_WINDOW_MINUTES).description({ zh: '读屏窗口空闲时长：1–30 分钟，默认 15 分钟；没有新活动超过该时长后窗口失效', en: 'Read window idle timeout: 1–30 minutes, default 15; the window expires after this long without activity' }),
     notify: Schema.boolean().default(true).description({ zh: '手机通知：开启时，新开读屏窗口或窗口内模拟动作成功后发通知；关闭时只停通知，不影响确认和窗口', en: 'Phone notifications: when on, notify when a read window opens or a simulated action succeeds inside the window; when off, only notifications stop' }),
     localizeTitles: Schema.boolean().default(true).description({ zh: '审批卡标题中文译名：开启时标题里的工具名显示中文译名；关闭时显示原始工具名', en: 'Chinese approval titles: when on, tool names in approval titles are shown in Chinese; when off, raw tool names are shown' }),
@@ -107,7 +107,7 @@ function mainModeSchema(modeDescription) {
 
 function shellModeSchema(modeDescription) {
   return Schema.object({
-    shellEnabled: Schema.boolean().default(true).description({ zh: 'Android Shell 边界 3 总开关：关闭后本插件完全不拦截 android_shell 命令（不弹卡、不续窗、不通知）', en: 'Android Shell boundary 3 master switch: when off, the plugin does not intercept android_shell commands at all' }),
+    shellEnabled: Schema.boolean().default(true).description({ zh: 'Android Shell 总开关：关闭后本插件不拦截 android_shell 命令（不弹卡、不续窗、不通知）', en: 'Android Shell master switch: when off, the plugin does not intercept android_shell commands at all' }),
     shellGateRead: Schema.boolean().default(true).description({ zh: 'Shell 读屏命令确认：开启时，流程外的读屏类命令与读屏窗口失效时需确认（与手机读屏共用窗口）；关闭时放行', en: 'Confirm read-type shell commands: when on, read commands outside the flow or after the window expires need approval (shares the phone read window); when off, they pass' }),
     shellGateSimulate: Schema.boolean().default(true).description({ zh: 'Shell 模拟命令确认：开启时，读屏窗口内自动放行并续窗，窗口外（turn 流程内）每次确认；关闭时不拦截', en: 'Confirm simulated shell commands: when on, auto-allowed inside the read window and confirmed outside it (within a turn flow); when off, not intercepted' }),
     shellGateOpen: Schema.boolean().default(true).description({ zh: 'Shell 打开应用/链接命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm shell open-app/link commands: when on, asked every time; when off, not intercepted' }),
@@ -1052,9 +1052,9 @@ export function isEnabled(config) {
 }
 
 export function apply(ctx, config = {}) {
+  const flowMode = syncModeSchema(config)
   defaultLog(`apply enabled=${isEnabled(config)}`)
   if (!isEnabled(config)) return
-  const flowMode = resolveFlowMode(config)
   const features = resolveFeatures(config, flowMode)
   const notify = makeNotifier(ctx)
   const gate = createGate({ notify, features, timeoutMs: timeoutMsOf(config, flowMode), flowMode })
@@ -1074,4 +1074,21 @@ export function apply(ctx, config = {}) {
     }, { prepend: true })
   }
   ctx.on('dispose', () => notify.dispose())
+}
+
+/**
+ * 让 DSH Go 的原生设置页只显示当前 flowMode 的两组字段：
+ * 通过隐藏另一模式的 main/shell 分支实现；两侧配置仍在同一份 Config 中并继续保存，
+ * 切换 flowMode 后由重新 apply 更新可见分支。
+ */
+export function syncModeSchema(config = {}) {
+  const mode = resolveFlowMode(config)
+  const other = mode === 'window' ? 'turn' : 'window'
+  for (const group of [Config.dict?.main, Config.dict?.shell]) {
+    const active = group?.dict?.[mode]
+    const inactive = group?.dict?.[other]
+    if (active?.meta) active.meta.hidden = false
+    if (inactive?.meta) inactive.meta.hidden = true
+  }
+  return mode
 }
