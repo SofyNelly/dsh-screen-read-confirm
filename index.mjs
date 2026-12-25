@@ -1299,15 +1299,18 @@ export function apply(ctx, config = {}) {
           },
           actions: {
             save: (scope, event) => {
-              let next
+              let saved = false
               try {
-                next = applyFormValues(currentConfig, event?.values ?? {})
+                const next = applyFormValues(currentConfig, event?.values ?? {})
                 persistSettings(next)
+                saved = true
+                refresh(next)
+                return { toast: '保存成功，设置已生效', refresh: true }
               } catch (error) {
-                throw new Error(`保存失败：${error?.message ?? String(error)}`)
+                const prefix = saved ? '保存成功但生效失败：' : '保存失败：'
+                const message = `${prefix}${error?.message ?? String(error)}`
+                return { toast: message.slice(0, 40) }
               }
-              refresh(next)
-              return { toast: '已保存并生效', refresh: true }
             },
           },
         })

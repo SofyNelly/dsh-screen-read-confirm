@@ -1164,6 +1164,14 @@ test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置�
   assert.equal(emitted[0].form.flowMode, 'window')
   assert.equal(emitted[0].form.enabled, true)
 
+  const rejected = panelDef.actions.save({}, {
+    values: { 'data.form.mainTurn.windowMinutes': 31 },
+  })
+  assert.match(rejected.toast, /^保存失败：/)
+  assert.equal(rejected.toast.length <= 40, true)
+  assert.equal(rejected.refresh, undefined)
+  assert.equal(panelDef.view().v, 2)
+
   const outcome = panelDef.actions.save({}, {
     values: {
       'data.form.flowMode': 'turn',
@@ -1172,7 +1180,7 @@ test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置�
       'data.form.simulateTurn.simulateScroll': false,
     },
   })
-  assert.equal(outcome.toast, '已保存并生效')
+  assert.equal(outcome.toast, '保存成功，设置已生效')
   assert.equal(outcome.refresh, true)
   const view = panelDef.view()
   const nodes = collectView(view)
