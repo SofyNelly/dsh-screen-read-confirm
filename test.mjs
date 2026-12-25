@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, looksUninstall, makeNotifier, openDetail, operationOf, shellOperation, simulateActionsOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, Config, DEFAULT_FEATURES, SIMULATE_FEATURE_KEYS, resolveFeatures, resolveFlowMode, syncModeSchema, windowMinutesOf, redactPath, redactPaths, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
+import { unlinkSync } from 'node:fs'
+import { apply, createGate, hasConfirmDialog, inject, isDestructiveKey, isEnabled, isScreenReadingTool, localizeApproval, looksDestructive, looksUninstall, makeNotifier, openDetail, operationOf, shellOperation, simulateActionsOf, parseScreenText, screenReadAsk, sessionLabelOf, sourceLabel, sourceOf, SettingsSchema as Config, normalizeSettings, applyFormValues, buildPanelView, persistSettings, loadSettings, settingsFile, DEFAULT_FEATURES, SIMULATE_FEATURE_KEYS, resolveFeatures, resolveFlowMode, syncModeSchema, windowMinutesOf, redactPath, redactPaths, TOOL_LABELS, NOTIFY_TOOL, SCREEN_READING_TOOLS, IDLE_TIMEOUT_MS } from './index.mjs'
+
+process.env.DSH_SCREEN_READ_CONFIRM_CONFIG = '/tmp/dsh-screen-read-confirm-test-nonexistent.json'
 
 const allow = async () => ({ kind: 'allow' })
 const agent = (id) => ({ id })
@@ -509,7 +512,7 @@ test('插件声明 inject tools，访问 ctx.tools 抛错时会记入诊断日�
   assert.match(logs[0], /threw phone session=sess-1: cannot get property "tools" without inject/)
 })
 
-test('热插拔：enabled:false 时不注册监听，dispose 时中止在途通知', async () => {
+test('热插拔：enabled:false 时门禁直接放行但监听仍注册，dispose 时中止在途通知', async () => {
   assert.equal(isEnabled(undefined), true)
   assert.equal(isEnabled({}), true)
   assert.equal(isEnabled({ enabled: true }), true)
@@ -517,9 +520,11 @@ test('热插拔：enabled:false 时不注册监听，dispose 时中止在途通�
 
   const disabledHandlers = {}
   apply({ on(name, fn) { disabledHandlers[name] = fn } }, { enabled: false })
-  assert.equal(disabledHandlers['tools/pre-execute'], undefined)
-  assert.equal(disabledHandlers['tools/result'], undefined)
-  assert.equal(disabledHandlers['approval/request'], undefined)
+  assert.equal(typeof disabledHandlers['tools/pre-execute'], 'function')
+  assert.equal(typeof disabledHandlers['tools/result'], 'function')
+  assert.equal(typeof disabledHandlers['approval/request'], 'function')
+  const disabledExec = { name: 'mcp__phone__screen', arguments: {}, agent: agent('d1') }
+  assert.deepEqual(await disabledHandlers['tools/pre-execute'](disabledExec, allow), { kind: 'allow' })
 
   const handlers = {}
   let aborted = false
@@ -807,7 +812,12 @@ test('apply 可由配置关闭标题译名，同时保持门禁监听注册', ()
   apply({ on(name, fn) { handlers[name] = fn } }, { localizeTitles: false })
   assert.equal(typeof handlers['tools/pre-execute'], 'function')
   assert.equal(typeof handlers['tools/result'], 'function')
-  assert.equal(handlers['approval/request'], undefined)
+  assert.equal(typeof handlers['approval/request'], 'function')
+  const request = { toolName: 'mcp__phone__open' }
+  return handlers['approval/request'](request, () => Promise.resolve('ok')).then((outcome) => {
+    assert.equal(outcome, 'ok')
+    assert.equal(request.toolName, 'mcp__phone__open')
+  })
 })
 
 test('授权卡说明行带具体详情：读屏来源、打开对象、模拟动作', async () => {
@@ -1034,7 +1044,7 @@ test('路径脱敏：只保留根/下级/上一级/当前名，URL 只留协议�
   assert.equal(redactPaths('打开 /storage/emulated/0/Download/测试.txt 和 https://example.com/a/b?x=1'), '打开 /storage/emulated/…/Download/测试.txt 和 https://example.com')
 })
 
-test('flowMode 配置解析与 apply 订阅：仅 turn 模式订阅 session/event', () => {
+test('flowMode 配置解析与 apply 订阅：始终订阅 session/event 以支持运行中切换模式', () => {
   assert.equal(resolveFlowMode({}), 'window')
   assert.equal(resolveFlowMode({ flowMode: 'turn' }), 'turn')
   assert.equal(resolveFlowMode({ flowMode: 'WINDOW' }), 'window')
@@ -1045,6 +1055,134 @@ test('flowMode 配置解析与 apply 订阅：仅 turn 模式订阅 session/even
   assert.equal(typeof turn['session/event'], 'function')
   const win = {}
   apply({ on(name, fn) { win[name] = fn } }, {})
-  assert.equal(win['session/event'], undefined)
+  assert.equal(typeof win['session/event'], 'function')
   assert.equal(typeof win['tools/pre-execute'], 'function')
+})
+
+function collectView(node, out = []) {
+  if (!node || typeof node !== 'object') return out
+  if (Array.isArray(node)) {
+    for (const item of node) collectView(item, out)
+    return out
+  }
+  out.push(node)
+  if (node.children) collectView(node.children, out)
+  return out
+}
+
+test('自定义设置面板视图：v2 表单、只含当前模式、组名无前缀、关闭 Shell 隐藏组', () => {
+  const view = buildPanelView({
+    flowMode: 'turn',
+    mainTurn: { gateRead: false, windowMinutes: 5 },
+    simulateTurn: { simulateTap: false },
+    shellTurn: { shellNotify: false },
+  })
+  assert.equal(view.v, 2)
+  assert.equal(view.type, 'stack')
+  assert.equal(view.title, '读屏授权确认')
+  const form = view.children[0]
+  assert.equal(form.type, 'form')
+  assert.equal(form.submit, 'save')
+  const nodes = collectView(form)
+  const binds = nodes.filter((node) => node.bind).map((node) => node.bind)
+  assert.equal(binds.includes('data.form.enabled'), true)
+  assert.equal(binds.includes('data.form.shellEnabled'), true)
+  assert.equal(binds.includes('data.form.flowMode'), true)
+  assert.equal(binds.includes('data.form.mainTurn.windowMinutes'), true)
+  assert.equal(binds.includes('data.form.simulateTurn.simulateTap'), true)
+  assert.equal(binds.includes('data.form.shellTurn.shellNotify'), true)
+  assert.equal(binds.some((key) => key.startsWith('data.form.mainWindow.') || key.startsWith('data.form.simulateWindow.') || key.startsWith('data.form.shellWindow.')), false)
+  assert.equal(nodes.find((node) => node.bind === 'data.form.mainTurn.gateRead').value, false)
+  assert.equal(new Set(binds).size, binds.length)
+  assert.deepEqual(nodes.filter((node) => node.type === 'collapsible').map((node) => node.label), ['主门禁组', '模拟手机操控', 'Android Shell 组'])
+  assert.equal(nodes.some((node) => node.label?.includes('›') || node.label?.includes('·')), false)
+
+  const noShell = collectView(buildPanelView({ shellEnabled: false }))
+  assert.deepEqual(noShell.filter((node) => node.type === 'collapsible').map((node) => node.label), ['主门禁组', '模拟手机操控'])
+})
+
+test('面板表单取值：data.form.* 写回独立模式并校验非法值', () => {
+  const next = applyFormValues(normalizeSettings({}), {
+    'data.form.shellEnabled': false,
+    'data.form.flowMode': 'turn',
+    'data.form.mainTurn.gateRead': false,
+    'data.form.mainTurn.windowMinutes': 5,
+    'data.form.simulateTurn.simulateType': false,
+    'data.form.shellTurn.shellNotify': false,
+  })
+  assert.equal(next.shellEnabled, false)
+  assert.equal(next.flowMode, 'turn')
+  assert.equal(next.mainTurn.gateRead, false)
+  assert.equal(next.mainWindow.gateRead, true)
+  assert.equal(next.mainTurn.windowMinutes, 5)
+  assert.equal(next.mainWindow.windowMinutes, 15)
+  assert.equal(next.simulateTurn.simulateType, false)
+  assert.equal(next.simulateWindow.simulateType, true)
+  assert.equal(next.shellTurn.shellNotify, false)
+  assert.equal(next.shellWindow.shellNotify, true)
+  assert.throws(() => applyFormValues(next, { 'data.form.mainTurn.windowMinutes': 31 }), /1–30/)
+  assert.throws(() => applyFormValues(next, { 'data.form.mainTurn.gateRead': 'yes' }), /开关值/)
+  assert.throws(() => applyFormValues(next, { 'data.form.nope': true }), /未知设置项/)
+})
+
+test('面板设置持久化与读取：原子写入 JSON，终端/App 共用同一份文件', () => {
+  const file = `/tmp/dsh-screen-read-confirm-test-${process.pid}.json`
+  const saved = persistSettings({ flowMode: 'turn', mainTurn: { windowMinutes: 7, gateRead: false }, shellEnabled: false }, file)
+  assert.equal(saved.flowMode, 'turn')
+  assert.equal(saved.mainTurn.windowMinutes, 7)
+  assert.equal(saved.mainTurn.gateRead, false)
+  const loaded = loadSettings({}, file)
+  assert.equal(loaded.shellEnabled, false)
+  assert.equal(loaded.mainWindow.gateRead, true)
+  assert.deepEqual(loadSettings({ flowMode: 'window' }, `${file}.missing`).flowMode, 'window')
+  unlinkSync(file)
+})
+
+test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置与视图', () => {
+  let panelId
+  let panelDef
+  const handlers = {}
+  const ctx = {
+    on(name, fn) { handlers[name] = fn },
+    inject(deps, cb) {
+      assert.deepEqual(deps, ['dshGo'])
+      cb({
+        on() {},
+        dshGo: { panel(id, def) { panelId = id; panelDef = def; return () => {} } },
+      })
+    },
+    tools: { execute: async () => ({ results: [] }) },
+  }
+  process.env.DSH_SCREEN_READ_CONFIRM_CONFIG = `/tmp/dsh-screen-read-confirm-test-apply-${process.pid}.json`
+  apply(ctx, {})
+  assert.equal(panelId, 'settings')
+  assert.equal(typeof panelDef.view, 'function')
+  assert.equal(typeof panelDef.data, 'function')
+  assert.equal(typeof panelDef.actions?.save, 'function')
+  const emitted = []
+  panelDef.data({}, (value) => emitted.push(value))
+  assert.equal(emitted[0].form.flowMode, 'window')
+  assert.equal(emitted[0].form.enabled, true)
+
+  const outcome = panelDef.actions.save({}, {
+    values: {
+      'data.form.flowMode': 'turn',
+      'data.form.mainTurn.windowMinutes': 6,
+      'data.form.mainTurn.gateRead': false,
+      'data.form.simulateTurn.simulateScroll': false,
+    },
+  })
+  assert.equal(outcome.toast, '已保存并生效')
+  assert.equal(outcome.refresh, true)
+  const view = panelDef.view()
+  const nodes = collectView(view)
+  assert.equal(nodes.find((node) => node.bind === 'data.form.mainTurn.windowMinutes').value, 6)
+  assert.equal(nodes.find((node) => node.bind === 'data.form.mainTurn.gateRead').value, false)
+  assert.equal(nodes.some((node) => node.bind?.startsWith('data.form.mainWindow.') || node.bind?.startsWith('data.form.simulateWindow.') || node.bind?.startsWith('data.form.shellWindow.')), false)
+  const stored = loadSettings({}, process.env.DSH_SCREEN_READ_CONFIRM_CONFIG)
+  assert.equal(stored.flowMode, 'turn')
+  assert.equal(stored.mainTurn.gateRead, false)
+  assert.equal(stored.simulateTurn.simulateScroll, false)
+  unlinkSync(process.env.DSH_SCREEN_READ_CONFIRM_CONFIG)
+  process.env.DSH_SCREEN_READ_CONFIRM_CONFIG = '/tmp/dsh-screen-read-confirm-test-nonexistent.json'
 })

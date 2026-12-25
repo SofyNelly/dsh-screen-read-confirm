@@ -21,9 +21,9 @@
  * - 读屏成功开窗或窗口内模拟用户操作时，通过手机通知栏提醒。
  */
 
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import Schema from '@deepseek-ai/schemastery'
 
 export const name = 'dsh-screen-read-confirm'
@@ -38,6 +38,12 @@ export const IDLE_TIMEOUT_MS = 15 * 60 * 1000
 export const DEFAULT_WINDOW_MINUTES = 15
 
 export const MAX_WINDOW_MINUTES = 30
+
+/** 自定义设置面板保存的配置路径；终端可直接编辑这一份 JSON（保存后热重载）。 */
+export function settingsFile() {
+  return process.env.DSH_SCREEN_READ_CONFIRM_CONFIG
+    || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'screen-read-confirm-config.json')
+}
 
 export const DEFAULT_FLOW_MODE = 'window'
 
@@ -79,7 +85,7 @@ export const DEFAULT_FEATURES = Object.freeze({
   shellNotify: true,
 })
 
-/** DSH Go 插件设置页读取的 Config schema；修改保存在当前 profile 的 Cordis 配置里。 */
+/** 设置结构与默认值；自定义 dshGo 面板和旧配置兼容都使用这一份定义。 */
 function simulateSchema() {
   return Schema.object({
     simulateTap: Schema.boolean().default(true).description({ zh: '点按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截点按', en: 'Tap: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept taps' }),
@@ -116,7 +122,7 @@ function shellModeSchema(modeDescription) {
   }).description(modeDescription)
 }
 
-export const Config = Schema.object({
+export const SettingsSchema = Schema.object({
   enabled: Schema.boolean().default(true).description({ zh: '门禁开关：关闭后本插件不弹提示、不开读屏窗口、不发通知，也不改审批卡标题', en: 'Gate switch: when off, the plugin shows no approval cards, opens no read windows, sends no notifications, and does not rename approval titles' }),
   shellEnabled: Schema.boolean().default(true).description({ zh: 'Android Shell 开关：关闭后隐藏 Android Shell 组，本插件也不拦截 android_shell 命令（不弹卡、不续窗、不通知）', en: 'Android Shell switch: when off, hides the Android Shell group and the plugin does not intercept android_shell commands at all' }),
   flowMode: Schema.union([Schema.const('window'), Schema.const('turn')]).default(DEFAULT_FLOW_MODE).description({ zh: '流程期间模式：window（默认）= 读屏窗口期间，读屏成功开窗，空闲超时或切换来源结束；turn = 本轮第一次读屏成功后起，到本回合结束或空闲超时（先到者为准）。流程外只拦截读屏请求', en: 'Flow period mode: window (default) = while the read window lasts (opened by a successful read, ends after idle timeout or source switch); turn = from the first successful read in a turn until turn end or idle timeout, whichever first. Outside the flow only screen reads are gated' }),
@@ -865,7 +871,8 @@ function sessionKey(exec) {
 export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS, notify, features = DEFAULT_FEATURES, flowMode = DEFAULT_FLOW_MODE } = {}) {
   /** @type {Map<string, { window: { source: string, lastActivity: number } | null, flow: { lastActivity: number } | null, senseNowSource?: string, screens: Map<string, Map<number, { label: string, warn: boolean }>>, lastScreenId: string | null, pendingDestructive: { at: number } | null }>} */
   const sessions = new Map()
-  const flags = resolveFeatures(features)
+  let flags = resolveFeatures(features)
+  let pluginEnabled = true
 
   function stateOf(key) {
     let state = sessions.get(key)
@@ -877,6 +884,7 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
   }
 
   async function preExecute(exec, next) {
+    if (!pluginEnabled) return next()
     const state = stateOf(sessionKey(exec))
     const source = sourceOf(exec?.name, exec?.arguments, state)
     if (!source) return next()
@@ -912,6 +920,7 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
   /** 工具真正执行成功后：记账来源、开启或刷新读屏窗口。 */
   function onResult(exec, result) {
     if (!result || result.isError) return
+    if (!pluginEnabled) return
     const state = stateOf(sessionKey(exec))
     const source = sourceOf(exec?.name, exec?.arguments, state)
     if (!source) return
@@ -965,8 +974,16 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
 
   /** turn 模式：会话回合结束时结束读屏流程期间。 */
   function onTurnEnd(sessionId) {
+    if (flowMode !== 'turn') return
     const state = sessions.get(stringOf(sessionId) ?? '')
     if (state) state.flow = null
+  }
+
+  function update(patch = {}) {
+    if (patch.features) flags = resolveFeatures(patch.features)
+    if (Number.isFinite(patch.timeoutMs)) timeoutMs = patch.timeoutMs
+    if (FLOW_MODES.includes(patch.flowMode)) flowMode = patch.flowMode
+    if (typeof patch.enabled === 'boolean') pluginEnabled = patch.enabled
   }
 
   function notifyWindow(info) {
@@ -978,7 +995,7 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
     }
   }
 
-  return { preExecute, onResult, onTurnEnd }
+  return { preExecute, onResult, onTurnEnd, update }
 }
 
 let notifySeq = 0
@@ -1058,41 +1075,262 @@ export function isEnabled(config) {
   return config?.enabled !== false
 }
 
+/** 把任意旧/新配置规范成完整的新结构（顶层 mainWindow/simulateWindow/shellWindow/mainTurn/...）。 */
+export function normalizeSettings(config = {}) {
+  const input = config && typeof config === 'object' ? config : {}
+  const flowMode = resolveFlowMode(input)
+  const out = {
+    enabled: isEnabled(input),
+    shellEnabled: resolveShellEnabled(input, flowMode),
+    flowMode,
+  }
+  for (const mode of FLOW_MODES) {
+    const suffix = mode === 'window' ? 'Window' : 'Turn'
+    const features = resolveFeatures(input, mode)
+    out[`main${suffix}`] = {
+      gateRead: features.gateRead,
+      autoWindow: features.autoWindow,
+      gateOpen: features.gateOpen,
+      gateDestructive: features.gateDestructive,
+      windowMinutes: windowMinutesOf(input, mode),
+      notify: features.notify,
+      localizeTitles: features.localizeTitles,
+    }
+    const simulate = {}
+    for (const key of SIMULATE_FEATURE_KEYS) simulate[key] = features[key]
+    out[`simulate${suffix}`] = simulate
+    out[`shell${suffix}`] = {
+      shellGateRead: features.shellGateRead,
+      shellGateSimulate: features.shellGateSimulate,
+      shellGateOpen: features.shellGateOpen,
+      shellGateUninstall: features.shellGateUninstall,
+      shellGateDestructive: features.shellGateDestructive,
+      shellUnknownAsk: features.shellUnknownAsk,
+      shellNotify: features.shellNotify,
+    }
+  }
+  return out
+}
+
+/** 把面板表单提交的 data.form.* 值应用到新结构；非法值抛出错误，不写入。 */
+export function applyFormValues(currentConfig = {}, values = {}) {
+  const next = normalizeSettings(currentConfig)
+  for (const [rawKey, rawValue] of Object.entries(values || {})) {
+    const key = String(rawKey).replace(/^data\.form\./, '')
+    if (key === 'enabled' || key === 'shellEnabled') {
+      if (typeof rawValue !== 'boolean') throw new Error(`${key} 必须是开关值`)
+      next[key] = rawValue
+      continue
+    }
+    if (key === 'flowMode') {
+      if (!FLOW_MODES.includes(rawValue)) throw new Error('流程期间模式只能是 window 或 turn')
+      next.flowMode = rawValue
+      continue
+    }
+    const [group, field, extra] = key.split('.')
+    if (!group || !field || extra || !next[group] || !hasOwn(next[group], field)) throw new Error(`未知设置项：${key}`)
+    if (field === 'windowMinutes') {
+      const minutes = Number(rawValue)
+      if (!Number.isFinite(minutes) || minutes < 1 || minutes > MAX_WINDOW_MINUTES) throw new Error('读屏窗口空闲时长须在 1–30 分钟之间')
+      next[group][field] = Math.round(minutes)
+    } else {
+      if (typeof rawValue !== 'boolean') throw new Error(`${key} 必须是开关值`)
+      next[group][field] = rawValue
+    }
+  }
+  return normalizeSettings(next)
+}
+
+/** 读取面板设置文件；文件不存在或损坏时回退到传入的（Cordis）配置。 */
+export function loadSettings(fallback = {}, file = settingsFile()) {
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return normalizeSettings({ ...(fallback && typeof fallback === 'object' ? fallback : {}), ...parsed })
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT' && !(error instanceof SyntaxError)) defaultLog(`settings load failed: ${error?.message ?? String(error)}`)
+  }
+  return normalizeSettings(fallback)
+}
+
+/** 原子写入面板设置文件；终端直接改同一份 JSON 也能热重载生效。 */
+export function persistSettings(settings, file = settingsFile()) {
+  const normalized = normalizeSettings(settings)
+  mkdirSync(dirname(file), { recursive: true })
+  const temp = `${file}.${process.pid}.tmp`
+  writeFileSync(temp, `${JSON.stringify(normalized, null, 2)}\n`, { mode: 0o600 })
+  renameSync(temp, file)
+  return normalized
+}
+
+function uiCopyOf(node, fallback = '') {
+  const text = node?.meta?.description?.zh ?? ''
+  const at = text.indexOf('：')
+  return at > 0 ? { label: text.slice(0, at), description: text.slice(at + 1) } : { label: fallback || text, description: '' }
+}
+
+function settingItem(control, description) {
+  const children = [control]
+  if (description) children.push({ type: 'text', text: description, tone: 'muted', style: { size: 'caption' } })
+  return { type: 'stack', children }
+}
+
+function toggleItem(groupKey, field, value, path) {
+  const copy = uiCopyOf(SettingsSchema.dict[groupKey]?.dict?.[field], field)
+  return settingItem({ type: 'toggle', label: copy.label, bind: `data.form.${path}`, value }, copy.description)
+}
+
+/** 自定义 dshGo 设置面板的视图树（v2）；App 原生渲染，不写 HTML/CSS。 */
+export function buildPanelView(config = {}) {
+  const settings = normalizeSettings(config)
+  const mode = settings.flowMode
+  const suffix = mode === 'window' ? 'Window' : 'Turn'
+  const mainKey = `main${suffix}`
+  const simulateKey = `simulate${suffix}`
+  const shellKey = `shell${suffix}`
+
+  const top = [
+    settingItem({ type: 'toggle', label: uiCopyOf(SettingsSchema.dict.enabled).label, bind: 'data.form.enabled', value: settings.enabled }, uiCopyOf(SettingsSchema.dict.enabled).description),
+    settingItem({ type: 'toggle', label: uiCopyOf(SettingsSchema.dict.shellEnabled).label, bind: 'data.form.shellEnabled', value: settings.shellEnabled }, uiCopyOf(SettingsSchema.dict.shellEnabled).description),
+    settingItem({
+      type: 'segmented',
+      label: uiCopyOf(SettingsSchema.dict.flowMode).label,
+      bind: 'data.form.flowMode',
+      value: settings.flowMode,
+      options: [
+        { label: 'window', value: 'window' },
+        { label: 'turn', value: 'turn' },
+      ],
+    }, uiCopyOf(SettingsSchema.dict.flowMode).description),
+  ]
+
+  const mainFields = ['gateRead', 'autoWindow', 'gateOpen', 'gateDestructive', 'windowMinutes', 'notify', 'localizeTitles']
+  const mainChildren = mainFields.map((field) => {
+    if (field === 'windowMinutes') {
+      const copy = uiCopyOf(SettingsSchema.dict[mainKey].dict[field])
+      return settingItem({
+        type: 'stepper',
+        label: copy.label,
+        bind: `data.form.${mainKey}.${field}`,
+        value: settings[mainKey][field],
+        min: 1,
+        max: MAX_WINDOW_MINUTES,
+        step: 1,
+      }, copy.description)
+    }
+    return toggleItem(mainKey, field, settings[mainKey][field], `${mainKey}.${field}`)
+  })
+  const simulateChildren = SIMULATE_FEATURE_KEYS.map((field) => (
+    toggleItem(simulateKey, field, settings[simulateKey][field], `${simulateKey}.${field}`)
+  ))
+  const shellFields = ['shellGateRead', 'shellGateSimulate', 'shellGateOpen', 'shellGateUninstall', 'shellGateDestructive', 'shellUnknownAsk', 'shellNotify']
+  const shellChildren = shellFields.map((field) => (
+    toggleItem(shellKey, field, settings[shellKey][field], `${shellKey}.${field}`)
+  ))
+
+  const groups = [
+    { type: 'collapsible', label: uiCopyOf(SettingsSchema.dict[mainKey]).label, expanded: false, children: mainChildren },
+    { type: 'collapsible', label: uiCopyOf(SettingsSchema.dict[simulateKey]).label, expanded: false, children: simulateChildren },
+  ]
+  if (settings.shellEnabled) {
+    groups.push({ type: 'collapsible', label: uiCopyOf(SettingsSchema.dict[shellKey]).label, expanded: false, children: shellChildren })
+  }
+
+  return {
+    v: 2,
+    type: 'stack',
+    title: '读屏授权确认',
+    children: [
+      { type: 'form', submit: 'save', submitLabel: '保存并生效', children: [...top, ...groups] },
+    ],
+  }
+}
+
 export function apply(ctx, config = {}) {
-  const flowMode = syncModeSchema(config)
-  defaultLog(`apply enabled=${isEnabled(config)}`)
-  if (!isEnabled(config)) return
-  const features = resolveFeatures(config, flowMode)
+  const canPanel = typeof ctx?.inject === 'function'
+  let currentConfig = canPanel ? loadSettings(config) : normalizeSettings(config)
+  defaultLog(`apply enabled=${isEnabled(currentConfig)}`)
   const notify = makeNotifier(ctx)
-  const gate = createGate({ notify, features, timeoutMs: timeoutMsOf(config, flowMode), flowMode })
+  const initialMode = resolveFlowMode(currentConfig)
+  const gate = createGate({
+    notify,
+    features: resolveFeatures(currentConfig, initialMode),
+    timeoutMs: timeoutMsOf(currentConfig, initialMode),
+    flowMode: initialMode,
+  })
+  gate.update({ enabled: isEnabled(currentConfig) })
+
+  const refresh = (nextConfig) => {
+    currentConfig = normalizeSettings(nextConfig)
+    const mode = resolveFlowMode(currentConfig)
+    gate.update({
+      features: resolveFeatures(currentConfig, mode),
+      timeoutMs: timeoutMsOf(currentConfig, mode),
+      flowMode: mode,
+      enabled: isEnabled(currentConfig),
+    })
+    defaultLog(`config updated enabled=${isEnabled(currentConfig)} mode=${mode}`)
+  }
+
   ctx.on('tools/pre-execute', (exec, next) => gate.preExecute(exec, next))
   ctx.on('tools/result', (exec, result) => gate.onResult(exec, result))
-  // turn 模式：会话回合结束时结束读屏流程期间。
-  if (flowMode === 'turn') {
-    ctx.on('session/event', (subject, event) => {
-      if (event?.type === 'turn/end') gate.onTurnEnd(subject?.id)
-    })
-  }
-  // 审批卡标题用 request.toolName：在请求送到 DSH Go 等界面之前换成中文译名。
-  if (features.localizeTitles) {
-    ctx.on('approval/request', (request, next) => {
-      localizeApproval(request)
-      return next()
-    }, { prepend: true })
-  }
+  // 始终订阅：面板可随时切换 window / turn；onTurnEnd 只在自己处于 turn 模式时生效。
+  ctx.on('session/event', (subject, event) => {
+    if (event?.type === 'turn/end') gate.onTurnEnd(subject?.id)
+  })
+  ctx.on('approval/request', (request, next) => {
+    if (resolveFeatures(currentConfig, resolveFlowMode(currentConfig)).localizeTitles) localizeApproval(request)
+    return next()
+  }, { prepend: true })
   ctx.on('dispose', () => notify.dispose())
+
+  if (!canPanel) return
+  try {
+    ctx.inject(['dshGo'], (scoped) => {
+      const dshGo = scoped?.dshGo
+      if (!dshGo || typeof dshGo.panel !== 'function') return
+      try {
+        const disposePanel = dshGo.panel('settings', {
+          view: () => buildPanelView(currentConfig),
+          data: (scope, emit) => {
+            emit({ form: normalizeSettings(currentConfig) })
+            return () => {}
+          },
+          actions: {
+            save: (scope, event) => {
+              let next
+              try {
+                next = applyFormValues(currentConfig, event?.values ?? {})
+                persistSettings(next)
+              } catch (error) {
+                throw new Error(`保存失败：${error?.message ?? String(error)}`)
+              }
+              refresh(next)
+              return { toast: '已保存并生效', refresh: true }
+            },
+          },
+        })
+        if (typeof disposePanel === 'function') scoped.on?.('dispose', disposePanel)
+      } catch (error) {
+        defaultLog(`panel failed: ${error?.message ?? String(error)}`)
+      }
+    })
+  } catch (error) {
+    defaultLog(`panel inject failed: ${error?.message ?? String(error)}`)
+  }
 }
 
 /**
  * 让 DSH Go 的原生设置页只显示当前 flowMode 的两组字段：
- * 通过隐藏另一模式的 main/shell 分支实现；两侧配置仍在同一份 Config 中并继续保存，
+ * 通过隐藏另一模式的 main/shell 分支实现；两侧配置仍在同一份结构中并继续保存，
  * 切换 flowMode 后由重新 apply 更新可见分支。
  */
 export function syncModeSchema(config = {}) {
   const mode = resolveFlowMode(config)
   const shellOn = resolveShellEnabled(config, mode)
   const setHidden = (key, hidden) => {
-    const node = Config.dict?.[key]
+    const node = SettingsSchema.dict?.[key]
     if (node?.meta) node.meta.hidden = hidden
   }
   setHidden('mainWindow', mode !== 'window')

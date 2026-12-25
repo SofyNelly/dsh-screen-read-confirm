@@ -2,7 +2,7 @@
 
 DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一次 / 拒绝）；读屏窗口内放行纯读屏与普通模拟操作，打开应用、删除/清空与卸载类操作每次都确认；`android_shell` 命令同样纳入门禁，无法识别的命令每次确认；读屏开窗与模拟操作会通过手机通知栏提醒。0.1.6 预览版支持按功能开关调整这些行为。
 
-- 版本：0.1.6-preview.8
+- 版本：0.1.6-preview.9
 - 显示名：读屏授权确认（`locale/zh.json` 的 `meta.title`；英文名 `Screen-read confirmation`）
 - 许可：MIT
 - 适用：DeepSeek Harness（Cordis）`>=0.3.0-rc.2 <0.4.0-0` + DSH Go 手机操控 MCP 工具
@@ -64,7 +64,7 @@ dsh plugin --profile web add dsh-screen-read-confirm
 
 ## 配置
 
-配置只有一份 `Config`，设置项按当前模式显示：
+配置由自定义 dshGo 原生面板管理，保存在 `DSH_SCREEN_READ_CONFIRM_CONFIG` 指向的 JSON 文件（默认 `$DSH_HOME/screen-read-confirm-config.json`）。终端可直接编辑同一份 JSON，保存后热重载；面板与终端共用这一份数据。
 
 ```text
 顶层（页面顶部卡片）
@@ -82,13 +82,12 @@ dsh plugin --profile web add dsh-screen-read-confirm
 ```
 
 - 运行时只读取当前 `flowMode` 对应的 `mainWindow/mainTurn`、`simulateWindow/simulateTurn` 与 `shellWindow/shellTurn`；切换 `flowMode` 会切换显示和读取的整组配置，`window` 与 `turn` 的值互不覆盖。
-- 每项开关的说明直接显示在 DSH Go 的插件设置页中（例如「点按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截点按」），默认值保持 0.1.5 的行为；字段定义见 `index.mjs` 的 `Config`。
+- 面板只显示当前模式的三个分组，分组标题直接是「主门禁组」「模拟手机操控」「Android Shell 组」；每项控件的标题与功能说明来自 `SettingsSchema` 的中文说明（例如「点按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截点按」）。
+- 面板需要 DSH Go 2.3.3+ 的原生面板桥接（`package.json` 的 `dshGo.contributes.panels`）；旧版 App 没有面板入口时，直接编辑设置 JSON 或 `cordis.patch.yml` 即可。
 - 旧版扁平配置、旧预览的 `main.<mode>` / `shell.<mode>` 嵌套配置在对应字段缺失时仍作为兼容回退读取；旧 `gateSimulate: false` 等价迁移为七类普通模拟动作全部关闭。
 - 环境变量 `DSH_SCREEN_READ_CONFIRM_LOG`：默认 `$DSH_HOME/screen-read-confirm.log`（无 `DSH_HOME` 时为 `~/.dsh/screen-read-confirm.log`），记录 apply / 通知诊断日志。
 
-在 DSH Go App 里可打开「设置 › 插件 › 读屏授权确认 › 设置」直接修改这些开关（需要当前主机带有本机桥接）；保存后由当前 profile 的 Cordis 配置生效。没有 App 设置页时，也可以编辑 `~/.dsh/profiles/web/cordis.patch.yml` 中 `id: dsh-screen-read-confirm` 的 `config`，保存后热重载同样生效。
-
-旧预览配置里的 `gateSimulate: false` 会等价迁移为七类普通模拟动作全部关闭；未设置或为 `true` 时七类默认开启。
+在 DSH Go App 里打开「设置 › 插件 › 读屏授权确认 › 设置」即可使用自定义原生面板：顶部是「门禁开关」「Android Shell 开关」「流程期间模式」，下方是当前模式的「主门禁组」「模拟手机操控」「Android Shell 组」三个可折叠分组；改完点「保存并生效」。没有 App 面板入口时，也可直接编辑设置 JSON 或 `cordis.patch.yml` 中 `id: dsh-screen-read-confirm` 的 `config`，保存后热重载同样生效。
 
 ## 与 DSH Go 手机操控确认的关系
 
@@ -117,6 +116,13 @@ dsh plugin --profile web add dsh-screen-read-confirm
 7. 可选：向 `awesome-dsh-plugin/awesome-dsh-plugin` 提条目；仓库需有 `dsh-plugin` 话题且创建满 1 天。
 
 多设备协作：平板是主设备（主要改代码、推送与 npm 2FA 审批），手机是辅助设备（协助改代码、推送与安装验证）。GitHub 是唯一代码源，npm 是唯一安装源；切换设备前先 push，另一端先 `git pull --rebase`；不要同步 `.dsh`、`node_modules` 或 `.npmrc`，每台设备各自登录 GitHub / npm。完整流程与当前状态快照见 [`docs/跨设备协作.md`](docs/跨设备协作.md)。当前预览分支为 `preview/0.1.6-settings`，尚未打标签或发布。
+
+## 0.1.6 自定义设置面板（0.1.6-preview.9）
+
+- 试验自定义 `dshGo` 原生设置面板：`package.json` 新增 `dshGo.contributes.panels`，面板 id `settings`，入口同时放在插件详情（`plugin`）和功能列表（`features`）；旧的自动 `Config` 说明页不再导出，设置页完全由插件提供视图与数据、DSH Go 原生渲染。
+- 面板顶部为「门禁开关」「Android Shell 开关」「流程期间模式」；下方只显示当前模式的「主门禁组」「模拟手机操控」「Android Shell 组」三个可折叠分组，改完点「保存并生效」。关闭 Android Shell 开关后面板立即隐藏该组。
+- 设置保存到 `$DSH_HOME/screen-read-confirm-config.json`（可用 `DSH_SCREEN_READ_CONFIRM_CONFIG` 覆盖路径；终端可直接编辑，保存后热重载）；`window` 与 `turn` 两套值仍独立保存。
+- 已验证：42 项测试通过，`dsh-go-plugin` 检查器（`--app 2.3.3`）通过。预览版不发 npm、不打标签。
 
 ## 0.1.6 预览设置补充（0.1.6-preview.7）
 

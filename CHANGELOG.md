@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.1.6-preview.9 (2026-12-26)
+
+未发布的预览版（自定义 dshGo 设置面板试验）。
+
+- 新增 `dshGo` 原生面板清单与 `ctx.dshGo.panel('settings', ...)` 设置面板：顶部「门禁开关」「Android Shell 开关」「流程期间模式」，下方按当前模式显示「主门禁组」「模拟手机操控」「Android Shell 组」三个分组。
+- 设置改为保存在 `$DSH_HOME/screen-read-confirm-config.json`（可用 `DSH_SCREEN_READ_CONFIRM_CONFIG` 覆盖），终端可直接编辑；保存后立即更新运行配置并刷新面板。
+- 移除插件导出的自动 `Config` schema，旧版 `cordis.patch.yml` 配置与既有扁平/嵌套配置作为读取回退；`window` 与 `turn` 仍独立保存。
+- 42 项测试通过，`dsh-go-plugin` 检查器 --app 2.3.3 通过。
+
 ## 0.1.6-preview.8 (2026-12-25)
 
 未发布的预览版。

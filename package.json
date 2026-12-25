@@ -1,6 +1,6 @@
 {
   "name": "dsh-screen-read-confirm",
-  "version": "0.1.6-preview.8",
+  "version": "0.1.6-preview.9",
   "private": false,
   "license": "MIT",
   "type": "module",
@@ -54,6 +54,31 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    }
+  },
+  "dshGo": {
+    "v": 1,
+    "title": {
+      "zh": "读屏授权确认",
+      "en": "Screen-read confirmation"
+    },
+    "icon": "settings",
+    "contributes": {
+      "panels": [
+        {
+          "id": "settings",
+          "title": {
+            "zh": "设置",
+            "en": "Settings"
+          },
+          "icon": "settings",
+          "placement": [
+            "plugin",
+            "features"
+          ],
+          "presentation": "page"
+        }
+      ]
     }
   },
   "dependencies": {
