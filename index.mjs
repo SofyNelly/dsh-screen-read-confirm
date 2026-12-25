@@ -80,60 +80,106 @@ export const DEFAULT_FEATURES = Object.freeze({
 })
 
 /** DSH Go 插件设置页读取的 Config schema；修改保存在当前 profile 的 Cordis 配置里。 */
+function simulateSchema() {
+  return Schema.object({
+    simulateTap: Schema.boolean().default(true).description({ zh: '点按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截点按', en: 'Tap: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept taps' }),
+    simulateLongPress: Schema.boolean().default(true).description({ zh: '长按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截长按', en: 'Long-press: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept long presses' }),
+    simulateTapXY: Schema.boolean().default(true).description({ zh: '坐标点按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截坐标点按', en: 'Coordinate tap: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept coordinate taps' }),
+    simulateSwipe: Schema.boolean().default(true).description({ zh: '滑动：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截滑动', en: 'Swipe: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept swipes' }),
+    simulateScroll: Schema.boolean().default(true).description({ zh: '滚动：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截滚动', en: 'Scroll: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept scrolls' }),
+    simulateType: Schema.boolean().default(true).description({ zh: '文字输入：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截文字输入', en: 'Text input: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept text input' }),
+    simulateKey: Schema.boolean().default(true).description({ zh: '按键：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截按键', en: 'Key press: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept key presses' }),
+  })
+}
+
+function mainModeSchema(modeDescription) {
+  return Schema.object({
+    simulate: simulateSchema().description({ zh: '模拟手机操控：七项普通模拟动作各自开关；窗口内自动放行、窗口外每次确认；关闭某项后本插件不拦截该动作', en: 'Simulated phone controls: individual switches for the seven normal simulated actions; auto-allowed inside a read window and confirmed outside it; off means this plugin does not intercept that action' }),
+    gateRead: Schema.boolean().default(true).description({ zh: '读屏前确认：开启时，没有有效读屏窗口的读屏请求要先经过本插件确认；关闭时读屏请求直接放行', en: "Confirm before reading: when on, screen reads without an active read window need this plugin's approval; when off, reads pass directly" }),
+    autoWindow: Schema.boolean().default(true).description({ zh: '读屏窗口：开启后，只有读屏成功完成才会开启窗口；窗口内已启用的模拟动作自动放行，窗口外每次确认；窗口内的读屏和已启用的模拟动作会刷新空闲时长。关闭后不开窗，已启用的模拟动作每次都需确认', en: 'Read window: when on, only a successful screen read opens the window; enabled simulated actions pass inside the window and need approval outside it; reads and enabled simulated actions inside refresh the idle timer. When off, no window opens and enabled simulated actions need approval every time' }),
+    gateOpen: Schema.boolean().default(true).description({ zh: '打开应用或链接前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before opening apps or links: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
+    gateDestructive: Schema.boolean().default(true).description({ zh: '删除、清空、卸载或未知 Shell 命令前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before delete, clear, uninstall or an unknown shell command: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
+    windowMinutes: Schema.number().min(1).max(MAX_WINDOW_MINUTES).default(DEFAULT_WINDOW_MINUTES).description({ zh: '读屏窗口空闲时长：1–30 分钟，默认 15 分钟；没有新活动超过该时长后窗口失效', en: 'Read window idle timeout: 1–30 minutes, default 15; the window expires after this long without activity' }),
+    notify: Schema.boolean().default(true).description({ zh: '手机通知：开启时，新开读屏窗口或窗口内模拟动作成功后发通知；关闭时只停通知，不影响确认和窗口', en: 'Phone notifications: when on, notify when a read window opens or a simulated action succeeds inside the window; when off, only notifications stop' }),
+    localizeTitles: Schema.boolean().default(true).description({ zh: '审批卡标题中文译名：开启时标题里的工具名显示中文译名；关闭时显示原始工具名', en: 'Chinese approval titles: when on, tool names in approval titles are shown in Chinese; when off, raw tool names are shown' }),
+  }).description(modeDescription)
+}
+
+function shellModeSchema(modeDescription) {
+  return Schema.object({
+    shellEnabled: Schema.boolean().default(true).description({ zh: 'Android Shell 边界 3 总开关：关闭后本插件完全不拦截 android_shell 命令（不弹卡、不续窗、不通知）', en: 'Android Shell boundary 3 master switch: when off, the plugin does not intercept android_shell commands at all' }),
+    shellGateRead: Schema.boolean().default(true).description({ zh: 'Shell 读屏命令确认：开启时，流程外的读屏类命令与读屏窗口失效时需确认（与手机读屏共用窗口）；关闭时放行', en: 'Confirm read-type shell commands: when on, read commands outside the flow or after the window expires need approval (shares the phone read window); when off, they pass' }),
+    shellGateSimulate: Schema.boolean().default(true).description({ zh: 'Shell 模拟命令确认：开启时，读屏窗口内自动放行并续窗，窗口外（turn 流程内）每次确认；关闭时不拦截', en: 'Confirm simulated shell commands: when on, auto-allowed inside the read window and confirmed outside it (within a turn flow); when off, not intercepted' }),
+    shellGateOpen: Schema.boolean().default(true).description({ zh: 'Shell 打开应用/链接命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm shell open-app/link commands: when on, asked every time; when off, not intercepted' }),
+    shellGateUninstall: Schema.boolean().default(true).description({ zh: 'Shell 卸载命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm shell uninstall commands: when on, asked every time; when off, not intercepted' }),
+    shellGateDestructive: Schema.boolean().default(true).description({ zh: 'Shell 删除/清空命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm shell delete/clear commands: when on, asked every time; when off, not intercepted' }),
+    shellUnknownAsk: Schema.boolean().default(true).description({ zh: 'Shell 未知或复合命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm unknown or compound shell commands: when on, asked every time; when off, not intercepted' }),
+    shellNotify: Schema.boolean().default(true).description({ zh: 'Shell 手机通知：开启时，Shell 读屏开窗或模拟命令成功后发通知；关闭时只停 Shell 通知', en: 'Shell phone notifications: when on, notify when a shell read opens the window or a shell simulate command succeeds; when off, only shell notifications stop' }),
+  }).description(modeDescription)
+}
+
 export const Config = Schema.object({
   enabled: Schema.boolean().default(true).description({ zh: '总开关：关闭后本插件不弹提示、不开读屏窗口、不发通知，也不改审批卡标题', en: 'Master switch: when off, the plugin shows no approval cards, opens no read windows, sends no notifications, and does not rename approval titles' }),
   flowMode: Schema.union([Schema.const('window'), Schema.const('turn')]).default(DEFAULT_FLOW_MODE).description({ zh: '流程期间模式：window（默认）= 读屏窗口期间，读屏成功开窗，空闲超时或切换来源结束；turn = 本轮第一次读屏成功后起，到本回合结束或空闲超时（先到者为准）。流程外只拦截读屏请求', en: 'Flow period mode: window (default) = while the read window lasts (opened by a successful read, ends after idle timeout or source switch); turn = from the first successful read in a turn until turn end or idle timeout, whichever first. Outside the flow only screen reads are gated' }),
-  gateRead: Schema.boolean().default(true).description({ zh: '读屏前确认：开启时，没有有效读屏窗口的读屏请求要先经过本插件确认；关闭时读屏请求直接放行', en: "Confirm before reading: when on, screen reads without an active read window need this plugin's approval; when off, reads pass directly" }),
-  autoWindow: Schema.boolean().default(true).description({ zh: '读屏窗口：开启后，只有读屏成功完成才会开启窗口；窗口内已启用的模拟动作自动放行，窗口外每次确认；窗口内的读屏和已启用的模拟动作会刷新空闲时长。关闭后不开窗，已启用的模拟动作每次都需确认', en: 'Read window: when on, only a successful screen read opens the window; enabled simulated actions pass inside the window and need approval outside it; reads and enabled simulated actions inside refresh the idle timer. When off, no window opens and enabled simulated actions need approval every time' }),
-  simulateTap: Schema.boolean().default(true).description({ zh: '点按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截点按', en: 'Tap: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept taps' }),
-  simulateLongPress: Schema.boolean().default(true).description({ zh: '长按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截长按', en: 'Long-press: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept long presses' }),
-  simulateTapXY: Schema.boolean().default(true).description({ zh: '坐标点按：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截坐标点按', en: 'Coordinate tap: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept coordinate taps' }),
-  simulateSwipe: Schema.boolean().default(true).description({ zh: '滑动：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截滑动', en: 'Swipe: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept swipes' }),
-  simulateScroll: Schema.boolean().default(true).description({ zh: '滚动：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截滚动', en: 'Scroll: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept scrolls' }),
-  simulateType: Schema.boolean().default(true).description({ zh: '文字输入：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截文字输入', en: 'Text input: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept text input' }),
-  simulateKey: Schema.boolean().default(true).description({ zh: '按键：开启时，窗口内自动放行、窗口外每次确认；关闭时本插件不拦截按键', en: 'Key press: when on, auto-allowed inside a read window and confirmed outside; when off, this plugin does not intercept key presses' }),
-  gateOpen: Schema.boolean().default(true).description({ zh: '打开应用或链接前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before opening apps or links: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
-  gateDestructive: Schema.boolean().default(true).description({ zh: '删除、清空、卸载或未知 Shell 命令前确认：开启时每次都需本插件确认（窗口内也要）；关闭时本插件不拦截', en: 'Confirm before delete, clear, uninstall or an unknown shell command: when on, this plugin asks every time, even inside a read window; when off, it does not intercept' }),
-  windowMinutes: Schema.number().min(1).max(MAX_WINDOW_MINUTES).default(DEFAULT_WINDOW_MINUTES).description({ zh: '读屏窗口空闲时长：1–30 分钟，默认 15 分钟；没有新活动超过该时长后窗口失效', en: 'Read window idle timeout: 1–30 minutes, default 15; the window expires after this long without activity' }),
-  notify: Schema.boolean().default(true).description({ zh: '手机通知：开启时，新开读屏窗口或窗口内模拟动作成功后发通知；关闭时只停通知，不影响确认和窗口', en: 'Phone notifications: when on, notify when a read window opens or a simulated action succeeds inside the window; when off, only notifications stop' }),
-  localizeTitles: Schema.boolean().default(true).description({ zh: '审批卡标题中文译名：开启时标题里的工具名显示中文译名；关闭时显示原始工具名', en: 'Chinese approval titles: when on, tool names in approval titles are shown in Chinese; when off, raw tool names are shown' }),
-  shellEnabled: Schema.boolean().default(true).description({ zh: 'Android Shell 边界 3 总开关：关闭后本插件完全不拦截 android_shell 命令（不弹卡、不续窗、不通知）', en: 'Android Shell boundary 3 master switch: when off, the plugin does not intercept android_shell commands at all' }),
-  shellGateRead: Schema.boolean().default(true).description({ zh: 'Shell 读屏命令确认：开启时，流程外的读屏类命令与读屏窗口失效时需确认（与手机读屏共用窗口）；关闭时放行', en: 'Confirm read-type shell commands: when on, read commands outside the flow or after the window expires need approval (shares the phone read window); when off, they pass' }),
-  shellGateSimulate: Schema.boolean().default(true).description({ zh: 'Shell 模拟命令确认：开启时，读屏窗口内自动放行并续窗，窗口外（turn 流程内）每次确认；关闭时不拦截', en: 'Confirm simulated shell commands: when on, auto-allowed inside the read window and confirmed outside it (within a turn flow); when off, not intercepted' }),
-  shellGateOpen: Schema.boolean().default(true).description({ zh: 'Shell 打开应用/链接命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm shell open-app/link commands: when on, asked every time; when off, not intercepted' }),
-  shellGateUninstall: Schema.boolean().default(true).description({ zh: 'Shell 卸载命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm shell uninstall commands: when on, asked every time; when off, not intercepted' }),
-  shellGateDestructive: Schema.boolean().default(true).description({ zh: 'Shell 删除/清空命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm shell delete/clear commands: when on, asked every time; when off, not intercepted' }),
-  shellUnknownAsk: Schema.boolean().default(true).description({ zh: 'Shell 未知或复合命令确认：开启时每次确认；关闭时不拦截', en: 'Confirm unknown or compound shell commands: when on, asked every time; when off, not intercepted' }),
-  shellNotify: Schema.boolean().default(true).description({ zh: 'Shell 手机通知：开启时，Shell 读屏开窗或模拟命令成功后发通知；关闭时只停 Shell 通知', en: 'Shell phone notifications: when on, notify when a shell read opens the window or a shell simulate command succeeds; when off, only shell notifications stop' }),
+  main: Schema.object({
+    window: mainModeSchema({ zh: 'window 模式：读屏成功后开启窗口，空闲超时或切换来源后结束', en: 'window mode: opens after a successful read, ends after idle timeout or source switch' }),
+    turn: mainModeSchema({ zh: 'turn 模式：本轮第一次读屏成功后开始，到本回合结束或空闲超时结束', en: 'turn mode: starts after the first successful read in a turn, ends at turn end or idle timeout' }),
+  }).description({ zh: '主门禁组：管理读屏、读屏窗口、模拟手机操控、打开应用/链接、删除/清空、通知与标题译名', en: 'Main gate group: screen reads, read window, simulated phone controls, open app/link, delete/clear, notifications, and approval titles' }),
+  shell: Schema.object({
+    window: shellModeSchema({ zh: 'window 模式：使用读屏窗口，窗口内自动放行已启用的 Shell 模拟命令', en: 'window mode: uses the read window; enabled simulated shell commands pass inside it' }),
+    turn: shellModeSchema({ zh: 'turn 模式：本轮第一次读屏成功后开始，到本回合结束或空闲超时结束', en: 'turn mode: starts after the first successful read in a turn, ends at turn end or idle timeout' }),
+  }).description({ zh: 'Android Shell 组：管理 android_shell 命令的读屏、模拟、打开、卸载、删除/清空与未知命令开关', en: 'Android Shell group: screen-read, simulate, open, uninstall, delete/clear, and unknown-command switches for android_shell' }),
 })
 
-/** 兼容未在 profile 中显式配置的新字段：缺省保持开启；旧预览的 gateSimulate:false 映射为各动作关闭。 */
-export function resolveFeatures(config = {}) {
+function nestedMode(config, group, mode) {
+  const nested = config && typeof config === 'object' ? config[group]?.[mode] : undefined
+  return nested && typeof nested === 'object' ? nested : {}
+}
+
+function hasOwn(object, key) {
+  return Boolean(object && Object.prototype.hasOwnProperty.call(object, key))
+}
+
+/** 兼容未在 profile 中显式配置的新字段与旧版扁平配置：缺省保持开启；旧预览的 gateSimulate:false 映射为各动作关闭。 */
+export function resolveFeatures(config = {}, mode = resolveFlowMode(config)) {
   const input = config && typeof config === 'object' ? config : {}
-  const legacySimulateOff = input.gateSimulate === false
-  const simulate = (key) => input[key] === true || (input[key] !== false && !legacySimulateOff)
+  const activeMode = FLOW_MODES.includes(mode) ? mode : resolveFlowMode(input)
+  const main = nestedMode(input, 'main', activeMode)
+  const shell = nestedMode(input, 'shell', activeMode)
+  const simulate = main.simulate && typeof main.simulate === 'object' ? main.simulate : {}
+  const bool = (nested, key, fallback = true) => {
+    if (hasOwn(nested, key)) return nested[key] !== false
+    if (hasOwn(input, key)) return input[key] !== false
+    return fallback
+  }
+  const simulateFlag = (key) => {
+    if (hasOwn(simulate, key)) return simulate[key] !== false
+    if (hasOwn(input, key)) return input[key] !== false
+    if (input.gateSimulate === false) return false
+    return true
+  }
   return {
-    gateRead: input.gateRead !== false,
-    gateOpen: input.gateOpen !== false,
-    gateDestructive: input.gateDestructive !== false,
-    autoWindow: input.autoWindow !== false,
-    simulateTap: simulate('simulateTap'),
-    simulateLongPress: simulate('simulateLongPress'),
-    simulateTapXY: simulate('simulateTapXY'),
-    simulateSwipe: simulate('simulateSwipe'),
-    simulateScroll: simulate('simulateScroll'),
-    simulateType: simulate('simulateType'),
-    simulateKey: simulate('simulateKey'),
-    notify: input.notify !== false,
-    localizeTitles: input.localizeTitles !== false,
-    shellEnabled: input.shellEnabled !== false,
-    shellGateRead: input.shellGateRead !== false,
-    shellGateSimulate: input.shellGateSimulate !== false,
-    shellGateOpen: input.shellGateOpen !== false,
-    shellGateUninstall: input.shellGateUninstall !== false,
-    shellGateDestructive: input.shellGateDestructive !== false,
-    shellUnknownAsk: input.shellUnknownAsk !== false,
-    shellNotify: input.shellNotify !== false,
+    gateRead: bool(main, 'gateRead'),
+    gateOpen: bool(main, 'gateOpen'),
+    gateDestructive: bool(main, 'gateDestructive'),
+    autoWindow: bool(main, 'autoWindow'),
+    simulateTap: simulateFlag('simulateTap'),
+    simulateLongPress: simulateFlag('simulateLongPress'),
+    simulateTapXY: simulateFlag('simulateTapXY'),
+    simulateSwipe: simulateFlag('simulateSwipe'),
+    simulateScroll: simulateFlag('simulateScroll'),
+    simulateType: simulateFlag('simulateType'),
+    simulateKey: simulateFlag('simulateKey'),
+    notify: bool(main, 'notify'),
+    localizeTitles: bool(main, 'localizeTitles'),
+    shellEnabled: bool(shell, 'shellEnabled'),
+    shellGateRead: bool(shell, 'shellGateRead'),
+    shellGateSimulate: bool(shell, 'shellGateSimulate'),
+    shellGateOpen: bool(shell, 'shellGateOpen'),
+    shellGateUninstall: bool(shell, 'shellGateUninstall'),
+    shellGateDestructive: bool(shell, 'shellGateDestructive'),
+    shellUnknownAsk: bool(shell, 'shellUnknownAsk'),
+    shellNotify: bool(shell, 'shellNotify'),
   }
 }
 
@@ -143,14 +189,16 @@ export function resolveFlowMode(config = {}) {
 }
 
 /** 读取配置里的读屏窗口分钟数；非法值退回默认 15 分钟。 */
-export function windowMinutesOf(config = {}) {
-  const minutes = Number(config?.windowMinutes)
+export function windowMinutesOf(config = {}, mode = resolveFlowMode(config)) {
+  const activeMode = FLOW_MODES.includes(mode) ? mode : resolveFlowMode(config)
+  const main = nestedMode(config, 'main', activeMode)
+  const minutes = Number(hasOwn(main, 'windowMinutes') ? main.windowMinutes : config?.windowMinutes)
   if (!Number.isFinite(minutes) || minutes < 1 || minutes > MAX_WINDOW_MINUTES) return DEFAULT_WINDOW_MINUTES
   return Math.round(minutes)
 }
 
-function timeoutMsOf(config = {}) {
-  return windowMinutesOf(config) * 60 * 1000
+function timeoutMsOf(config = {}, mode = resolveFlowMode(config)) {
+  return windowMinutesOf(config, mode) * 60 * 1000
 }
 
 function simulateGateEnabled(features, simulateKeys) {
@@ -1006,10 +1054,10 @@ export function isEnabled(config) {
 export function apply(ctx, config = {}) {
   defaultLog(`apply enabled=${isEnabled(config)}`)
   if (!isEnabled(config)) return
-  const features = resolveFeatures(config)
-  const notify = makeNotifier(ctx)
   const flowMode = resolveFlowMode(config)
-  const gate = createGate({ notify, features, timeoutMs: timeoutMsOf(config), flowMode })
+  const features = resolveFeatures(config, flowMode)
+  const notify = makeNotifier(ctx)
+  const gate = createGate({ notify, features, timeoutMs: timeoutMsOf(config, flowMode), flowMode })
   ctx.on('tools/pre-execute', (exec, next) => gate.preExecute(exec, next))
   ctx.on('tools/result', (exec, result) => gate.onResult(exec, result))
   // turn 模式：会话回合结束时结束读屏流程期间。

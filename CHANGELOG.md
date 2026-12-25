@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.1.6-preview.5 (2026-12-25)
+
+未发布的预览版。
+
+- 按方案 B 重构设置页 `Config`：顶层保留 `enabled`、`flowMode`；`main`（主门禁组）与 `shell`（Android Shell 组）各自分为 `window`、`turn` 两套独立配置，共一份配置对象，不拆多份文件。
+- 主门禁组每个模式内含 `simulate`（模拟手机操控）子菜单，集中七项普通模拟动作开关；其余主门禁开关与 Shell 参数分别保留在各组内。
+- 运行时按 `flowMode` 只读取对应模式的 `main` / `shell` 配置，`window` 与 `turn` 互不覆盖；`windowMinutes` 按当前模式读取（1–30，默认 15）。
+- 旧版扁平配置字段与旧预览 `gateSimulate: false` 继续作为兼容回退；同步更新 README 与逻辑文档；测试 37 项全部通过。
+
 ## 0.1.6-preview.4 (2026-12-25)
 
 未发布的预览版，确定剩余四项未决需求并实现：

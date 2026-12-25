@@ -620,41 +620,45 @@ test('通知里优先显示会话标题，没有标题或服务不可用时退�
   assert.match(simulateArgs.text, /^滚动 · 会话「DSH读屏提权门禁与自动允许通知改造」/)
 })
 
-test('设置页 Config schema：字段齐全、默认值沿用 0.1.5，非法窗口时长回退 15 分钟', () => {
+test('设置页 Config schema：主门禁组与 Android Shell 组各含 window/turn 独立配置，旧版扁平配置仍兼容', () => {
   const schema = Config.toJSON()
   const root = schema.refs[schema.uid]
-  assert.deepEqual(Object.keys(root.dict), [
-    'enabled', 'flowMode', 'gateRead', 'autoWindow',
-    'simulateTap', 'simulateLongPress', 'simulateTapXY', 'simulateSwipe', 'simulateScroll', 'simulateType', 'simulateKey',
-    'gateOpen', 'gateDestructive', 'windowMinutes', 'notify', 'localizeTitles',
-    'shellEnabled', 'shellGateRead', 'shellGateSimulate', 'shellGateOpen', 'shellGateUninstall', 'shellGateDestructive', 'shellUnknownAsk', 'shellNotify',
-  ])
-  assert.deepEqual(Config({}), {
-    enabled: true,
-    flowMode: 'window',
-    gateRead: true,
-    autoWindow: true,
-    simulateTap: true,
-    simulateLongPress: true,
-    simulateTapXY: true,
-    simulateSwipe: true,
-    simulateScroll: true,
-    simulateType: true,
-    simulateKey: true,
-    gateOpen: true,
-    gateDestructive: true,
-    windowMinutes: 15,
-    notify: true,
-    localizeTitles: true,
-    shellEnabled: true,
-    shellGateRead: true,
-    shellGateSimulate: true,
-    shellGateOpen: true,
-    shellGateUninstall: true,
-    shellGateDestructive: true,
-    shellUnknownAsk: true,
-    shellNotify: true,
+  assert.deepEqual(Object.keys(root.dict), ['enabled', 'flowMode', 'main', 'shell'])
+
+  const defaults = Config({})
+  assert.equal(defaults.enabled, true)
+  assert.equal(defaults.flowMode, 'window')
+  assert.deepEqual(Object.keys(defaults.main.window), ['simulate', 'gateRead', 'autoWindow', 'gateOpen', 'gateDestructive', 'windowMinutes', 'notify', 'localizeTitles'])
+  assert.deepEqual(Object.keys(defaults.main.window.simulate), SIMULATE_FEATURE_KEYS)
+  assert.deepEqual(Object.keys(defaults.shell.window), ['shellEnabled', 'shellGateRead', 'shellGateSimulate', 'shellGateOpen', 'shellGateUninstall', 'shellGateDestructive', 'shellUnknownAsk', 'shellNotify'])
+  assert.equal(defaults.main.turn.windowMinutes, 15)
+  assert.equal(defaults.shell.turn.shellUnknownAsk, true)
+
+  const custom = Config({
+    flowMode: 'turn',
+    main: {
+      window: { gateRead: false, windowMinutes: 5, simulate: { simulateTap: false } },
+      turn: { windowMinutes: 25 },
+    },
+    shell: {
+      window: { shellEnabled: false },
+      turn: { shellNotify: false },
+    },
   })
+  assert.equal(custom.main.window.gateRead, false)
+  assert.equal(custom.main.turn.gateRead, true)
+  assert.equal(custom.main.window.simulate.simulateTap, false)
+  assert.equal(custom.main.turn.simulate.simulateTap, true)
+  assert.equal(custom.shell.window.shellEnabled, false)
+  assert.equal(custom.shell.turn.shellEnabled, true)
+  assert.equal(resolveFeatures(custom).gateRead, true)
+  assert.equal(resolveFeatures(custom, 'window').gateRead, false)
+  assert.equal(resolveFeatures(custom, 'window').simulateTap, false)
+  assert.equal(resolveFeatures(custom, 'turn').simulateTap, true)
+  assert.equal(windowMinutesOf(custom), 25)
+  assert.equal(windowMinutesOf(custom, 'window'), 5)
+
+  // 旧版扁平配置作为未写嵌套字段的兼容回退
   assert.deepEqual(resolveFeatures({}), DEFAULT_FEATURES)
   assert.equal(resolveFeatures({ gateOpen: false }).gateOpen, false)
   assert.equal(resolveFeatures({ gateOpen: false }).gateRead, true)
