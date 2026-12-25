@@ -634,6 +634,13 @@ test('设置页 Config schema：顶层分组、Shell 开关独立、window/turn 
   assert.deepEqual(Object.keys(defaults.shellWindow), ['shellGateRead', 'shellGateSimulate', 'shellGateOpen', 'shellGateUninstall', 'shellGateDestructive', 'shellUnknownAsk', 'shellNotify'])
   assert.equal(defaults.mainTurn.windowMinutes, 15)
   assert.equal(defaults.shellTurn.shellUnknownAsk, true)
+  for (const mode of ['shellWindow', 'shellTurn']) {
+    for (const [key, node] of Object.entries(Config.dict[mode].dict)) {
+      assert.equal(node.meta.description.zh.startsWith('Shell '), false, `${mode}.${key}`)
+    }
+  }
+  assert.ok(Config.dict.mainWindow.dict.gateDestructive.meta.description.zh.startsWith('删除或清空前确认：'))
+  assert.equal(Config.dict.mainTurn.meta.description.zh.includes('模式）'), false)
 
   const custom = Config({
     flowMode: 'turn',
