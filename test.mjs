@@ -1175,6 +1175,8 @@ test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置�
   assert.equal(failedView.children[0].type, 'callout')
   assert.equal(failedView.children[0].tone, 'bad')
   assert.match(failedView.children[0].text, /^保存失败：/)
+  assert.equal(failedView.children.find((node) => node.type === 'form').children.at(-1).type, 'callout')
+  assert.equal(failedView.children.find((node) => node.type === 'form').children.at(-1).tone, 'bad')
 
   const outcome = panelDef.actions.save({}, {
     values: {
@@ -1190,6 +1192,9 @@ test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置�
   assert.equal(view.children[0].type, 'callout')
   assert.equal(view.children[0].tone, 'good')
   assert.equal(view.children[0].text, '保存成功，设置已生效')
+  assert.equal(view.children.find((node) => node.type === 'form').children.at(-1).type, 'callout')
+  assert.equal(view.children.find((node) => node.type === 'form').children.at(-1).tone, 'good')
+  assert.equal(view.children.find((node) => node.type === 'form').children.at(-1).text, '保存成功，设置已生效')
   const nodes = collectView(view)
   assert.equal(nodes.find((node) => node.bind === 'data.form.mainTurn.windowMinutes').value, 6)
   assert.equal(nodes.find((node) => node.bind === 'data.form.mainTurn.gateRead').value, false)

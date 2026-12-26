@@ -1241,7 +1241,12 @@ export function buildPanelView(config = {}, status = null) {
   if (status?.text) {
     children.push({ type: 'callout', tone: status.tone ?? 'info', text: status.text })
   }
-  children.push({ type: 'form', submit: 'save', submitLabel: '保存并生效', children: [...top, ...groups] })
+  const formChildren = [...top, ...groups]
+  // 保存按钮在表单末尾；把结果提示再放一份在按钮正上方，刷新后无需手动滑回顶部也能看到。
+  if (status?.text) {
+    formChildren.push({ type: 'callout', tone: status.tone ?? 'info', text: status.text })
+  }
+  children.push({ type: 'form', submit: 'save', submitLabel: '保存并生效', children: formChildren })
 
   return {
     v: 2,
