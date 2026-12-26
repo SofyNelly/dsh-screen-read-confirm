@@ -533,12 +533,14 @@ function runOperation(args, state) {
   const steps = Array.isArray(args?.steps) ? args.steps : []
   const pending = Boolean(state?.pendingDestructive)
   let hasOpen = false
+  let reads = false
   let uninstall = false
   let destructive = false
   const labels = []
   for (const step of steps) {
     const action = typeof step?.do === 'string' ? step.do : undefined
     if (action === 'open') hasOpen = true
+    if (action === 'read') reads = true
     if (action === 'key' && isDestructiveKey(step?.key)) destructive = true
     if (looksDestructive(step)) destructive = true
     if (action === 'tap' || action === 'long') {
@@ -554,14 +556,16 @@ function runOperation(args, state) {
     if (SIMULATE_STEPS.has(action)) labels.push(STEP_LABELS[action] ?? action)
   }
   const label = labels.length > 0 ? `多步操作（${[...new Set(labels)].join('、')}）` : '多步操作'
-  if (uninstall) return { kind: 'uninstall', label: '卸载应用' }
+  const readMark = reads ? { reads: true } : {}
+  if (uninstall) return { kind: 'uninstall', label: '卸载应用', ...readMark }
   if (destructive) return {
     kind: 'destructive',
     label,
     detail: labels.length > 0 ? `多步操作：${[...new Set(labels)].join('、')}` : '多步操作',
+    ...readMark,
   }
-  if (hasOpen) return { kind: 'open', label: '打开应用/链接' }
-  if (labels.length > 0) return { kind: 'simulate', label }
+  if (hasOpen) return { kind: 'open', label: '打开应用/链接', ...readMark }
+  if (labels.length > 0) return { kind: 'simulate', label, ...readMark }
   return { kind: 'read', label: '多步读取' }
 }
 
@@ -894,14 +898,22 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
     const simulateKeys = operation.kind === 'simulate' ? simulateActionsOf(exec.name, exec.arguments) : []
     const shellTool = exec.name === 'mcp__phone__android_shell'
     if (shellTool && !flags.shellEnabled) return next()
-    const gated = shellTool ? isShellGatedOperation(flags, operation.kind) : isGatedOperation(flags, operation.kind, simulateKeys)
-    if (!gated) return next()
 
     const active = state.window
     const windowOpen = Boolean(flags.autoWindow && active && active.source === source && time - active.lastActivity < timeoutMs)
     const flowOn = Boolean(state.flow && (flowMode === 'turn' || (state.flow.source === source && time - state.flow.at < timeoutMs)))
-    // 生效范围：流程外只拦截读屏请求（流程入口），其余操作直接放行。
-    if (!flowOn && operation.kind !== 'read') return next()
+    // 生效范围：流程外只拦截读屏请求（流程入口：纯读屏，或 run 里含 do:'read' 步骤），其余操作直接放行。
+    if (!flowOn) {
+      const readsScreen = operation.kind === 'read' || operation.reads === true
+      if (!readsScreen) return next()
+      const readGated = shellTool ? isShellGatedOperation(flags, 'read') : isGatedOperation(flags, 'read')
+      if (!readGated) return next()
+      const downstreamRead = await next()
+      if (downstreamRead.kind !== 'allow') return downstreamRead
+      return screenReadAsk(exec.name, 'read', sourceLabel(source))
+    }
+    const gated = shellTool ? isShellGatedOperation(flags, operation.kind) : isGatedOperation(flags, operation.kind, simulateKeys)
+    if (!gated) return next()
     // 窗口内只有纯读屏和普通模拟操作直接放行；打开应用与删除类操作每次都要 ask。
     if (windowOpen && (operation.kind === 'read' || operation.kind === 'simulate')) {
       const downstream = await next()
@@ -949,11 +961,13 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
     if (shellTool && !flags.shellEnabled) return
     const gated = shellTool ? isShellGatedOperation(flags, operation.kind) : isGatedOperation(flags, operation.kind, simulateKeys)
     const notifyOn = shellTool ? flags.shellNotify : flags.notify
+    const readsScreen = operation.kind === 'read' || operation.reads === true
+    const simulateOp = operation.kind === 'simulate'
 
     // 读屏成功：开始（window 模式按来源与超时，turn 模式持续到回合结束）或替换流程期间。
-    if (operation.kind === 'read') {
+    if (readsScreen) {
       state.flow = { source, at: time }
-    } else if (operation.kind === 'simulate' && gated && state.flow) {
+    } else if (simulateOp && gated && state.flow) {
       const flowOn = flowMode === 'turn' || (state.flow.source === source && time - state.flow.at < timeoutMs)
       if (flowOn) state.flow.at = time
     }
@@ -961,13 +975,12 @@ export function createGate({ now = () => Date.now(), timeoutMs = IDLE_TIMEOUT_MS
     if (!flags.autoWindow) return
     const active = state.window
     const wasActive = Boolean(active && active.source === source && time - active.lastActivity < timeoutMs)
-    if (operation.kind === 'read') {
+    if (readsScreen) {
       state.window = { source, lastActivity: time }
-      if (!wasActive && notifyOn) notifyWindow({ sessionId: sessionKey(exec), source, timeoutMs, agent: exec.agent, kind: operation.kind, label: operation.label })
-      return
+      if (!wasActive && notifyOn) notifyWindow({ sessionId: sessionKey(exec), source, timeoutMs, agent: exec.agent, kind: 'read', label: operation.label })
     }
     if (!gated) return
-    if (operation.kind === 'simulate' && wasActive && notifyOn) {
+    if (simulateOp && wasActive && notifyOn) {
       notifyWindow({ sessionId: sessionKey(exec), source, timeoutMs, agent: exec.agent, kind: operation.kind, label: operation.label })
     }
   }

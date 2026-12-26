@@ -946,23 +946,49 @@ test('run 多步删除的授权卡详情按「多步操作：…」格式显示'
   assert.equal(uninstall.displayReason.zh, '请授权：卸载应用')
 })
 
-test('生效范围：流程外只拦读屏入口，其余手机操作直接放行', async () => {
+test('生效范围：流程外只拦读屏入口（纯读屏或 run 含 read 步骤），其余手机操作直接放行', async () => {
   const sent = []
   const gate = createGate({ notify: (info) => sent.push(info) })
-  // 流程外：模拟/打开/删除/卸载/shell 都直接放行，不弹卡不通知
+  // 流程外：模拟/打开/删除/卸载/shell 与不含 read 的 run 都直接放行，不弹卡不通知
   assert.deepEqual(await call(gate, 'mcp__phone__tap'), { kind: 'allow' })
   assert.deepEqual(await call(gate, 'mcp__phone__open', { app: '时钟' }), { kind: 'allow' })
   assert.deepEqual(await call(gate, 'mcp__phone__tap', { on: { text: '删除' } }), { kind: 'allow' })
   assert.deepEqual(await call(gate, 'mcp__phone__android_shell', { command: 'pm uninstall com.foo' }), { kind: 'allow' })
-  assert.deepEqual(await call(gate, 'mcp__phone__run', { steps: [{ do: 'open', app: '时钟' }, { do: 'read' }] }), { kind: 'allow' })
-  // 流程入口：读屏仍然先确认
+  assert.deepEqual(await call(gate, 'mcp__phone__run', { steps: [{ do: 'tap', on: { text: '设置' } }, { do: 'scroll', direction: 'down' }] }), { kind: 'allow' })
+  // 流程入口：纯读屏和含 do:'read' 的 run 都先确认
+  const runOpenRead = { steps: [{ do: 'open', app: '时钟' }, { do: 'read' }] }
+  const runEntry = await call(gate, 'mcp__phone__run', runOpenRead)
+  assert.equal(runEntry.kind, 'ask')
+  assert.equal(runEntry.displayReason.zh, '请授权：读取屏幕（手机屏幕）')
   assert.equal((await call(gate, 'mcp__phone__screen')).kind, 'ask')
   assert.equal(sent.length, 0)
-  // 读屏成功后进入流程：打开、删除恢复每次确认
-  succeed(gate, 'mcp__phone__screen')
+  // run 里读屏成功（允许后执行）也能建立流程：打开、删除恢复每次确认，窗口只通知一次
+  succeed(gate, 'mcp__phone__run', runOpenRead)
   assert.equal(sent.length, 1)
+  assert.equal(sent[0].kind, 'read')
   assert.equal((await call(gate, 'mcp__phone__open', { app: '时钟' })).kind, 'ask')
   assert.equal((await call(gate, 'mcp__phone__tap', { on: { text: '删除' } })).kind, 'ask')
+  assert.deepEqual(await call(gate, 'mcp__phone__screen'), { kind: 'allow' })
+})
+
+test('流程外读屏入口受 gateRead 控制；关闭后 run 含 read 也不弹卡，成功读屏仍建立流程', async () => {
+  const gate = createGate({ features: { gateRead: false } })
+  const runOpenRead = { steps: [{ do: 'open', app: '时钟' }, { do: 'read' }] }
+  assert.deepEqual(await call(gate, 'mcp__phone__run', runOpenRead), { kind: 'allow' })
+  succeed(gate, 'mcp__phone__run', runOpenRead)
+  // 流程已建立、窗口已开：窗口内纯读屏放行，打开仍确认
+  assert.deepEqual(await call(gate, 'mcp__phone__screen'), { kind: 'allow' })
+  assert.equal((await call(gate, 'mcp__phone__open', { app: '时钟' })).kind, 'ask')
+})
+
+test('run 里的读屏成功也建立 turn 流程（无窗口），回合结束后恢复流程外', async () => {
+  const gate = createGate({ flowMode: 'turn', features: { autoWindow: false } })
+  const runOpenRead = { steps: [{ do: 'open', app: '时钟' }, { do: 'read' }] }
+  assert.equal((await call(gate, 'mcp__phone__run', runOpenRead)).kind, 'ask')
+  succeed(gate, 'mcp__phone__run', runOpenRead)
+  assert.equal((await call(gate, 'mcp__phone__open', { app: '时钟' })).kind, 'ask')
+  gate.onTurnEnd('session-1')
+  assert.deepEqual(await call(gate, 'mcp__phone__open', { app: '时钟' }), { kind: 'allow' })
 })
 
 test('flowMode=window：流程与读屏窗口同寿命，过期后非读屏操作放行', async () => {
