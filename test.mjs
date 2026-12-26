@@ -1169,8 +1169,12 @@ test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置�
   })
   assert.match(rejected.toast, /^保存失败：/)
   assert.equal(rejected.toast.length <= 40, true)
-  assert.equal(rejected.refresh, undefined)
-  assert.equal(panelDef.view().v, 2)
+  assert.equal(rejected.refresh, true)
+  const failedView = panelDef.view()
+  assert.equal(failedView.v, 2)
+  assert.equal(failedView.children[0].type, 'callout')
+  assert.equal(failedView.children[0].tone, 'bad')
+  assert.match(failedView.children[0].text, /^保存失败：/)
 
   const outcome = panelDef.actions.save({}, {
     values: {
@@ -1183,6 +1187,9 @@ test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置�
   assert.equal(outcome.toast, '保存成功，设置已生效')
   assert.equal(outcome.refresh, true)
   const view = panelDef.view()
+  assert.equal(view.children[0].type, 'callout')
+  assert.equal(view.children[0].tone, 'good')
+  assert.equal(view.children[0].text, '保存成功，设置已生效')
   const nodes = collectView(view)
   assert.equal(nodes.find((node) => node.bind === 'data.form.mainTurn.windowMinutes').value, 6)
   assert.equal(nodes.find((node) => node.bind === 'data.form.mainTurn.gateRead').value, false)

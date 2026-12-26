@@ -1182,7 +1182,7 @@ function toggleItem(groupKey, field, value, path) {
 }
 
 /** 自定义 dshGo 设置面板的视图树（v2）；App 原生渲染，不写 HTML/CSS。 */
-export function buildPanelView(config = {}) {
+export function buildPanelView(config = {}, status = null) {
   const settings = normalizeSettings(config)
   const mode = settings.flowMode
   const suffix = mode === 'window' ? 'Window' : 'Turn'
@@ -1237,13 +1237,17 @@ export function buildPanelView(config = {}) {
     groups.push({ type: 'collapsible', label: uiCopyOf(SettingsSchema.dict[shellKey]).label, expanded: false, children: shellChildren })
   }
 
+  const children = []
+  if (status?.text) {
+    children.push({ type: 'callout', tone: status.tone ?? 'info', text: status.text })
+  }
+  children.push({ type: 'form', submit: 'save', submitLabel: '保存并生效', children: [...top, ...groups] })
+
   return {
     v: 2,
     type: 'stack',
     title: '读屏授权确认',
-    children: [
-      { type: 'form', submit: 'save', submitLabel: '保存并生效', children: [...top, ...groups] },
-    ],
+    children,
   }
 }
 
@@ -1290,9 +1294,10 @@ export function apply(ctx, config = {}) {
     ctx.inject(['dshGo'], (scoped) => {
       const dshGo = scoped?.dshGo
       if (!dshGo || typeof dshGo.panel !== 'function') return
+      let panelStatus = null
       try {
         const disposePanel = dshGo.panel('settings', {
-          view: () => buildPanelView(currentConfig),
+          view: () => buildPanelView(currentConfig, panelStatus),
           data: (scope, emit) => {
             emit({ form: normalizeSettings(currentConfig) })
             return () => {}
@@ -1305,11 +1310,13 @@ export function apply(ctx, config = {}) {
                 persistSettings(next)
                 saved = true
                 refresh(next)
-                return { toast: '保存成功，设置已生效', refresh: true }
+                panelStatus = { tone: 'good', text: '保存成功，设置已生效' }
+                return { toast: panelStatus.text, refresh: true }
               } catch (error) {
                 const prefix = saved ? '保存成功但生效失败：' : '保存失败：'
                 const message = `${prefix}${error?.message ?? String(error)}`
-                return { toast: message.slice(0, 40) }
+                panelStatus = { tone: saved ? 'warn' : 'bad', text: message.slice(0, 200) }
+                return { toast: message.slice(0, 40), refresh: true }
               }
             },
           },

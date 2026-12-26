@@ -2,7 +2,7 @@
 
 DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一次 / 拒绝）；读屏窗口内放行纯读屏与普通模拟操作，打开应用、删除/清空与卸载类操作每次都确认；`android_shell` 命令同样纳入门禁，无法识别的命令每次确认；读屏开窗与模拟操作会通过手机通知栏提醒。0.1.6 预览版支持按功能开关调整这些行为。
 
-- 版本：0.1.6-preview.10
+- 版本：0.1.6-preview.11
 - 显示名：读屏授权确认（`locale/zh.json` 的 `meta.title`；英文名 `Screen-read confirmation`）
 - 许可：MIT
 - 适用：DeepSeek Harness（Cordis）`>=0.3.0-rc.2 <0.4.0-0` + DSH Go 手机操控 MCP 工具
@@ -123,6 +123,7 @@ dsh plugin --profile web add dsh-screen-read-confirm
 - 面板顶部为「门禁开关」「Android Shell 开关」「流程期间模式」；下方只显示当前模式的「主门禁组」「模拟手机操控」「Android Shell 组」三个可折叠分组，改完点「保存并生效」。关闭 Android Shell 开关后面板立即隐藏该组。
 - 设置保存到 `$DSH_HOME/screen-read-confirm-config.json`（可用 `DSH_SCREEN_READ_CONFIRM_CONFIG` 覆盖路径；终端可直接编辑，保存后热重载）；`window` 与 `turn` 两套值仍独立保存。
 - 保存动作会明确提示结果：成功显示「保存成功，设置已生效」；校验或写入失败显示「保存失败：」，并在提示中给出失败原因（单行最多 40 字）。保存失败不会刷新设置或改变当前生效配置。
+- App 对同一插件的 toast 有 2 秒节流；保存结果同时写入面板顶部的常驻提示条（成功为绿色、失败为红色/黄色），连续点击保存也能看到最新结果，成功/失败都会刷新面板以显示该提示。
 - 已验证：42 项测试通过，`dsh-go-plugin` 检查器（`--app 2.3.3`）通过。预览版不发 npm、不打标签。
 
 ## 0.1.6 预览设置补充（0.1.6-preview.7）
