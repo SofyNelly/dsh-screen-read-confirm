@@ -1,8 +1,10 @@
+【警告：本插件代码为AI生成（基于DSH_GO）】
+
 # dsh-screen-read-confirm
 
-DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一次 / 拒绝）；读屏窗口内放行纯读屏与普通模拟操作，打开应用、删除/清空与卸载类操作每次都确认；`android_shell` 命令同样纳入门禁，无法识别的命令每次确认；读屏开窗与模拟操作会通过手机通知栏提醒。0.1.6 预览版支持按功能开关调整这些行为。
+DSH 读屏门禁：DSH 发起手机读屏前先弹出授权确认卡（允许一次 / 拒绝）；读屏窗口内放行纯读屏与普通模拟操作，打开应用、删除/清空与卸载类操作每次都确认；`android_shell` 命令同样纳入门禁，无法识别的命令每次确认；读屏开窗与模拟操作会通过手机通知栏提醒。0.1.6 起支持在自定义设置面板里按功能开关调整，并只在 DSH Go 读屏流程期间生效。
 
-- 版本：0.1.6-preview.15
+- 版本：0.1.6
 - 显示名：读屏授权确认（`locale/zh.json` 的 `meta.title`；英文名 `Screen-read confirmation`）
 - 许可：MIT
 - 适用：DeepSeek Harness（Cordis）`>=0.3.0-rc.2 <0.4.0-0` + DSH Go 手机操控 MCP 工具
@@ -115,7 +117,7 @@ dsh plugin --profile web add dsh-screen-read-confirm
 6. 官方市场：首次上架向 `ccch1mneyyy/dsh-go-market` 提一个只改 `plugins/dsh-screen-read-confirm.json` 的 PR；已有条目后，`Watch npm upgrades` 会自动提版本更新 PR（可能有延迟），急用可手动更新该文件里的 `version`。
 7. 可选：向 `awesome-dsh-plugin/awesome-dsh-plugin` 提条目；仓库需有 `dsh-plugin` 话题且创建满 1 天。
 
-多设备协作：平板是主设备（主要改代码、推送与 npm 2FA 审批），手机是辅助设备（协助改代码、推送与安装验证）。GitHub 是唯一代码源，npm 是唯一安装源；切换设备前先 push，另一端先 `git pull --rebase`；不要同步 `.dsh`、`node_modules` 或 `.npmrc`，每台设备各自登录 GitHub / npm。完整流程与当前状态快照见 [`docs/跨设备协作.md`](docs/跨设备协作.md)。当前预览分支为 `preview/0.1.6-settings`，尚未打标签或发布。
+多设备协作：平板是主设备（主要改代码、推送与 npm 2FA 审批），手机是辅助设备（协助改代码、推送与安装验证）。GitHub 是唯一代码源，npm 是唯一安装源；切换设备前先 push，另一端先 `git pull --rebase`；不要同步 `.dsh`、`node_modules` 或 `.npmrc`，每台设备各自登录 GitHub / npm。完整流程与当前状态快照见 [`docs/跨设备协作.md`](docs/跨设备协作.md)。0.1.6 正式版已发布。
 
 ## 0.1.6 自定义设置面板（0.1.6-preview.9）
 
