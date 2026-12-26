@@ -1177,13 +1177,17 @@ function settingItem(control, description) {
   return { type: 'stack', children }
 }
 
+function statusNodes(status) {
+  return status?.text ? [{ type: 'callout', tone: status.tone ?? 'info', text: status.text }] : []
+}
+
 function toggleItem(groupKey, field, value, path) {
   const copy = uiCopyOf(SettingsSchema.dict[groupKey]?.dict?.[field], field)
   return settingItem({ type: 'toggle', label: copy.label, bind: `data.form.${path}`, value }, copy.description)
 }
 
 /** 自定义 dshGo 设置面板的视图树（v2）；App 原生渲染，不写 HTML/CSS。 */
-export function buildPanelView(config = {}, status = null) {
+export function buildPanelView(config = {}) {
   const settings = normalizeSettings(config)
   const mode = settings.flowMode
   const suffix = mode === 'window' ? 'Window' : 'Turn'
@@ -1238,15 +1242,12 @@ export function buildPanelView(config = {}, status = null) {
     groups.push({ type: 'collapsible', label: uiCopyOf(SettingsSchema.dict[shellKey]).label, expanded: false, children: shellChildren })
   }
 
-  const children = []
-  if (status?.text) {
-    children.push({ type: 'callout', tone: status.tone ?? 'info', text: status.text })
-  }
+  // 提示条用数据绑定的子节点：App 只需 patch 数据就能隐藏，不必 refresh 重载整页。
+  const statusSlot = () => ({ type: 'stack', children: { $: 'data.uiStatus' } })
+  const children = [statusSlot()]
   const formChildren = [...top, ...groups]
   // 保存按钮在表单末尾；把结果提示再放一份在按钮正上方，刷新后无需手动滑回顶部也能看到。
-  if (status?.text) {
-    formChildren.push({ type: 'callout', tone: status.tone ?? 'info', text: status.text })
-  }
+  formChildren.push(statusSlot())
   children.push({ type: 'form', submit: 'save', submitLabel: '保存并生效', children: formChildren })
 
   return {
@@ -1303,16 +1304,16 @@ export function apply(ctx, config = {}) {
       let panelStatus = null
       try {
         const disposePanel = dshGo.panel('settings', {
-          view: () => buildPanelView(currentConfig, panelStatus),
+          view: () => buildPanelView(currentConfig),
           data: (scope, emit) => {
-            emit({ form: normalizeSettings(currentConfig) })
+            emit({ form: normalizeSettings(currentConfig), uiStatus: statusNodes(panelStatus) })
             return () => {}
           },
           actions: {
             hideStatus: () => {
               if (!panelStatus) return {}
               panelStatus = null
-              return { refresh: true }
+              return { patch: { uiStatus: [] } }
             },
             save: (scope, event) => {
               let saved = false
@@ -1322,12 +1323,12 @@ export function apply(ctx, config = {}) {
                 saved = true
                 refresh(next)
                 panelStatus = { tone: 'good', text: '保存成功，设置已生效' }
-                return { toast: panelStatus.text, refresh: true }
+                return { toast: panelStatus.text, refresh: true, patch: { uiStatus: statusNodes(panelStatus) } }
               } catch (error) {
                 const prefix = saved ? '保存成功但生效失败：' : '保存失败：'
                 const message = `${prefix}${error?.message ?? String(error)}`
                 panelStatus = { tone: saved ? 'warn' : 'bad', text: message.slice(0, 200) }
-                return { toast: message.slice(0, 40), refresh: true }
+                return { toast: message.slice(0, 40), refresh: true, patch: { uiStatus: statusNodes(panelStatus) } }
               }
             },
           },
