@@ -1171,7 +1171,8 @@ function uiCopyOf(node, fallback = '') {
 }
 
 function settingItem(control, description) {
-  const children = [control]
+  const editable = control?.bind ? { ...control, onChange: control.onChange ?? 'hideStatus' } : control
+  const children = [editable]
   if (description) children.push({ type: 'text', text: description, tone: 'muted', style: { size: 'caption' } })
   return { type: 'stack', children }
 }
@@ -1308,6 +1309,11 @@ export function apply(ctx, config = {}) {
             return () => {}
           },
           actions: {
+            hideStatus: () => {
+              if (!panelStatus) return {}
+              panelStatus = null
+              return { refresh: true }
+            },
             save: (scope, event) => {
               let saved = false
               try {

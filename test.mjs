@@ -1196,6 +1196,9 @@ test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置�
   assert.equal(view.children.find((node) => node.type === 'form').children.at(-1).tone, 'good')
   assert.equal(view.children.find((node) => node.type === 'form').children.at(-1).text, '保存成功，设置已生效')
   const nodes = collectView(view)
+  for (const node of nodes.filter((item) => item.bind?.startsWith('data.form.'))) {
+    assert.equal(node.onChange, 'hideStatus', node.bind)
+  }
   assert.equal(nodes.find((node) => node.bind === 'data.form.mainTurn.windowMinutes').value, 6)
   assert.equal(nodes.find((node) => node.bind === 'data.form.mainTurn.gateRead').value, false)
   assert.equal(nodes.some((node) => node.bind?.startsWith('data.form.mainWindow.') || node.bind?.startsWith('data.form.simulateWindow.') || node.bind?.startsWith('data.form.shellWindow.')), false)
@@ -1203,6 +1206,10 @@ test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置�
   assert.equal(stored.flowMode, 'turn')
   assert.equal(stored.mainTurn.gateRead, false)
   assert.equal(stored.simulateTurn.simulateScroll, false)
+  const cleared = panelDef.actions.hideStatus()
+  assert.equal(cleared.refresh, true)
+  const cleanView = panelDef.view()
+  assert.equal(collectView(cleanView).some((node) => node.type === 'callout'), false)
   unlinkSync(process.env.DSH_SCREEN_READ_CONFIRM_CONFIG)
   process.env.DSH_SCREEN_READ_CONFIRM_CONFIG = '/tmp/dsh-screen-read-confirm-test-nonexistent.json'
 })
