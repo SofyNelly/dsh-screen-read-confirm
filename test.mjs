@@ -1170,8 +1170,7 @@ test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置�
   const rejected = panelDef.actions.save({}, {
     values: { 'data.form.mainTurn.windowMinutes': 31 },
   })
-  assert.match(rejected.toast, /^保存失败：/)
-  assert.equal(rejected.toast.length <= 40, true)
+  assert.equal(rejected.toast, undefined)
   assert.equal(rejected.refresh, true)
   const failedView = panelDef.view()
   assert.equal(failedView.v, 2)
@@ -1191,7 +1190,7 @@ test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置�
       'data.form.simulateTurn.simulateScroll': false,
     },
   })
-  assert.equal(outcome.toast, '保存成功，设置已生效')
+  assert.equal(outcome.toast, undefined)
   assert.equal(outcome.refresh, true)
   assert.equal(outcome.patch.uiStatus[0].type, 'callout')
   const view = panelDef.view()
@@ -1214,6 +1213,7 @@ test('apply 注册自定义 dshGo 设置面板，保存动作更新运行配置�
   const cleared = panelDef.actions.hideStatus()
   assert.equal(cleared.refresh, undefined)
   assert.deepEqual(cleared.patch, { uiStatus: [] })
+  assert.deepEqual(panelDef.actions.hideStatus(), [])
   const clearedData = []
   panelDef.data({}, (value) => clearedData.push(value))
   assert.deepEqual(clearedData[0].uiStatus, [])

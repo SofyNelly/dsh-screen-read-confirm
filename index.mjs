@@ -1311,7 +1311,8 @@ export function apply(ctx, config = {}) {
           },
           actions: {
             hideStatus: () => {
-              if (!panelStatus) return {}
+              // 空数组是合法的“无效果”列表；返回 {} 会被 App 判为动作格式不对。
+              if (!panelStatus) return []
               panelStatus = null
               return { patch: { uiStatus: [] } }
             },
@@ -1323,12 +1324,12 @@ export function apply(ctx, config = {}) {
                 saved = true
                 refresh(next)
                 panelStatus = { tone: 'good', text: '保存成功，设置已生效' }
-                return { toast: panelStatus.text, refresh: true, patch: { uiStatus: statusNodes(panelStatus) } }
+                return { refresh: true, patch: { uiStatus: statusNodes(panelStatus) } }
               } catch (error) {
                 const prefix = saved ? '保存成功但生效失败：' : '保存失败：'
                 const message = `${prefix}${error?.message ?? String(error)}`
                 panelStatus = { tone: saved ? 'warn' : 'bad', text: message.slice(0, 200) }
-                return { toast: message.slice(0, 40), refresh: true, patch: { uiStatus: statusNodes(panelStatus) } }
+                return { refresh: true, patch: { uiStatus: statusNodes(panelStatus) } }
               }
             },
           },
